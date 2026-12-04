@@ -2,16 +2,18 @@
 //! requests, one writing what the host sends it. An app that goes away leaves its terminals
 //! running and unsubscribed; the next one attaches to them.
 //!
+//! The socket is `ipc.rs`'s: a Unix socket on macOS and Linux, a named pipe on Windows.
+//!
 //! Shared by the daemon binary, which includes this file by path, and the app's tests: it names
-//! nothing outside `std` and its crates.
+//! nothing outside `std`, its crates and `ipc.rs`, which the daemon includes by path too.
 
 use super::host::{Host, Subscriber};
 use super::wire::{frame, read_frame, Event, Message, Op, Request, VERSION};
+use crate::ipc::{Listener, Stream};
 use portable_pty::CommandBuilder;
 use serde_json::{json, Value};
 use std::ffi::OsString;
 use std::io::{BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
@@ -51,7 +53,7 @@ impl Server {
         *self.changed.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
     }
 
-    pub fn accept(self: &Arc<Self>, listener: UnixListener) {
+    pub fn accept(self: &Arc<Self>, listener: Listener) {
         for stream in listener.incoming() {
             match stream {
                 Ok(s) => {
@@ -70,14 +72,14 @@ impl Server {
         }
     }
 
-    fn serve(self: Arc<Self>, stream: UnixStream) {
+    fn serve(self: Arc<Self>, stream: Stream) {
         let owner = self.next_owner.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel::<Vec<u8>>();
         if let Ok(mut out) = stream.try_clone() {
             let _ = thread::Builder::new().name("ptyd-out".into()).spawn(move || {
                 for f in rx {
                     if out.write_all(&f).is_err() {
-                        let _ = out.shutdown(std::net::Shutdown::Both);
+                        let _ = out.shutdown();
                         break;
                     }
                 }
