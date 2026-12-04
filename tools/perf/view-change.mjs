@@ -6,6 +6,8 @@
 //   node tools/perf/view-change.mjs --world capture       # this machine's own capture, when
 //                                                         # scripts/world-sample.mjs --real wrote one
 //   node tools/perf/view-change.mjs --size 2560x1440 --motion reduced --json
+//   node tools/perf/view-change.mjs --panel changes       # with a panel open throughout: in Console
+//                                                         # it is a column of the layout
 //
 // It serves the production bundle (`dist/`), opens it in the preview harness's Chromium with
 // Tauri's IPC answered as the harness answers it, and runs `view-change.page.js` in the page:
@@ -73,6 +75,7 @@ async function main() {
   const world = value('--world', 'sample')
   const [width, height] = value('--size', '2560x1440').split('x').map(Number)
   const motion = value('--motion', 'full')
+  const panel = value('--panel', null)
 
   // Playwright and the Tauri stand-in are the preview harness's own.
   const require = createRequire(path.join(REPO, 'tools/preview/package.json'))
@@ -85,18 +88,19 @@ async function main() {
   const browser = await chromium.launch()
   try {
     const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })).newPage()
-    const storage = { 'mnemo.boot': '0', 'mnemo.world': world, 'mnemo.motion': motion, 'mnemo.route': '#v=orbit' }
+    const storage = { 'mnemo.boot': '0', 'mnemo.world': world, 'mnemo.motion': motion, 'mnemo.route': '#' + new URLSearchParams({ v: 'orbit', ...(panel ? { panel } : {}) }) }
     await preparePage(page, { ipc: appIpc({}), events: [], storage })
     await page.goto(url, { waitUntil: 'networkidle' })
     await page.waitForSelector('.mn .frame-view')
     await page.evaluate(() => document.fonts.ready)
     await page.waitForTimeout(600)
+    if (panel) await page.waitForSelector(`.mn-panel[data-panel="${panel}"]`)
     const sessions = await page.evaluate(() => document.querySelectorAll('[data-orbit-body], .orbit-body').length)
     const timings = await page.evaluate(script)
     const summary = summarize(timings)
-    if (args.includes('--json')) return void process.stdout.write(JSON.stringify({ world, size: `${width}x${height}`, motion, ...summary }) + '\n')
+    if (args.includes('--json')) return void process.stdout.write(JSON.stringify({ world, size: `${width}x${height}`, motion, panel, ...summary }) + '\n')
     const ms = (v) => (v == null ? '   never' : `${v.toFixed(0).padStart(5)} ms`)
-    const lines = [`${world} world, ${width}x${height}, motion ${motion}${sessions ? `, ${sessions} bodies in Orbit` : ''}`, '', 'key to the first frame of the new view (median, slowest)        to the end of the movement (median)']
+    const lines = [`${world} world, ${width}x${height}, motion ${motion}${panel ? `, the ${panel} panel open` : ''}${sessions ? `, ${sessions} bodies in Orbit` : ''}`, '', 'key to the first frame of the new view (median, slowest)        to the end of the movement (median)']
     for (const r of summary.rows) lines.push(`  ${r.pair.padEnd(18)} ${ms(r.shown.median)} ${ms(r.shown.worst)}${r.shown.missed ? `  (${r.shown.missed} never shown)` : ''}                    ${ms(r.settled.median)}`)
     lines.push('', `slowest of all: ${ms(summary.shown.worst).trim()} (budget ${BUDGET_MS} ms: ${summary.within ? 'within' : 'over'})`)
     process.stdout.write(lines.join('\n') + '\n')
