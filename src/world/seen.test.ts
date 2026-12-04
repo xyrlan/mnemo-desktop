@@ -42,6 +42,17 @@ describe('looking', () => {
     expect(looking(w, A, { focused: false, staged: A.id })).toBe(false)
   })
 
+  test('a session peeked at over the stage is seen, as the one on stage still is', () => {
+    expect(looking(w, A, { focused: true, staged: B.id, peeked: A.id })).toBe(true)
+    expect(looking(w, B, { focused: true, staged: B.id, peeked: A.id })).toBe(true)
+    expect(looking(w, A, { focused: true, staged: B.id, peeked: A.short })).toBe(true)
+  })
+
+  test('a peek while the window has no focus is not', () => {
+    expect(looking(w, A, { focused: false, staged: B.id, peeked: A.id })).toBe(false)
+    expect(looking(w, A, { focused: true, staged: B.id, peeked: null })).toBe(false)
+  })
+
   test('the stage may name it by its short id', () => {
     expect(looking(w, A, { focused: true, staged: A.short })).toBe(true)
   })
@@ -112,6 +123,15 @@ describe('the mark', () => {
     // and it does not come back by itself
     look.now = NOBODY
     expect(unseen(seen.world(worldAt(LATER + 3_700_000, { a: 'idle' })), A)).toBe(false)
+  })
+
+  test('goes when the session is peeked at over another one on stage', () => {
+    const { seen, look } = tracker({ focused: true, staged: B.id })
+    seen.world(worldAt(0, { a: 'working', b: 'idle' }))
+    expect(unseen(seen.world(worldAt(LATER, { a: 'idle', b: 'idle' })), A)).toBe(true)
+    look.now = { focused: true, staged: B.id, peeked: A.id }
+    const w = seen.look()
+    expect(w && unseen(w, A)).toBe(false)
   })
 
   test('is hidden while the session works again, and shows when that turn ends too', () => {

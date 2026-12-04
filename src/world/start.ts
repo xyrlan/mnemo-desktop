@@ -9,7 +9,8 @@ import { createSeen, type Look } from './seen'
 import { worldSource, worldStore } from './store'
 import type { World } from './types'
 
-/** What the maintainer looks at now: whether the window has focus, and Console's stage. */
+/** What the maintainer looks at now: whether the window has focus, Console's stage and the
+ *  session peeked at over it. */
 function lookNow(): Look {
   const r = routeStore.getState().route
   let focused = false
@@ -18,7 +19,8 @@ function lookNow(): Look {
   } catch {
     // no document: nobody looks
   }
-  return { focused, staged: r.view === 'console' ? r.session : null }
+  // A peek exists only in Console, as the stage does.
+  return { focused, staged: r.view === 'console' ? r.session : null, peeked: r.view === 'console' ? r.peek : null }
 }
 
 /** Every world on its way to the store gets its unseen turns marked (`./seen`), and the marks
