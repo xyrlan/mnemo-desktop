@@ -179,7 +179,8 @@ function doing(sc: Score, s: Session, t: number): { text: string; kind: 'wait' |
   return { text: d.t1 != null && t > d.t1 ? `nothing since ${fmt.when(d.t1, sc.now)}` : 'silent', kind: 'none' }
 }
 
-function Shape({ state, word }: { state: SessionState | null; word?: string }) {
+/** `unseen`: the session's turn ended while nobody looked; only ever so at now. */
+function Shape({ state, word, unseen = false }: { state: SessionState | null; word?: string; unseen?: boolean }) {
   if (!state)
     return (
       <span className="score-future">
@@ -189,7 +190,7 @@ function Shape({ state, word }: { state: SessionState | null; word?: string }) {
     )
   return (
     <>
-      <StateMark state={state} />
+      <StateMark state={state} unseen={unseen} />
       {word && (
         <span className="mn-state-word" data-state={state}>
           {word}
@@ -205,6 +206,7 @@ function SessionRow({ sc, row, t, selected, waits }: { sc: Score; row: Extract<R
   const now = sc.now
   const live = t >= now
   const state = stateAt(sc, s, t)
+  const unseen = live && s.unseen
   const compact = row.depth > 0 || s.role === 'child'
   const kids = sc.kids(s)
   const ended = foldableOf(sc, s).length
@@ -230,7 +232,7 @@ function SessionRow({ sc, row, t, selected, waits }: { sc: Score; row: Extract<R
     <div className="score-row" data-score-row={s.id} data-state={state ?? 'future'} data-selected={selected || undefined} data-compact={compact || undefined} style={{ '--depth': row.depth } as React.CSSProperties}>
       {compact ? (
         <div className="score-card" {...main}>
-          <Shape state={state} word={state ? SHORT_WORD[state] : 'not yet'} />
+          <Shape state={state} word={state ? SHORT_WORD[state] : 'not yet'} unseen={unseen} />
           <h3 className="score-title">{s.title}</h3>
           <b className="mn-num score-pct" data-hot={(share ?? 0) >= 85 || undefined}>
             {share == null ? '–' : Math.round(share) + '%'}
@@ -243,7 +245,7 @@ function SessionRow({ sc, row, t, selected, waits }: { sc: Score; row: Extract<R
       ) : (
         <div className="score-card" {...main}>
           <div className="score-who">
-            <Shape state={state} />
+            <Shape state={state} unseen={unseen} />
             <Figure id={s.id} size={24} />
           </div>
           <div className="score-body">

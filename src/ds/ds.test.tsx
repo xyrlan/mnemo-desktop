@@ -333,6 +333,14 @@ describe('the primitives', () => {
     expect(shapes.size).toBe(STATE_ORDER.length)
   })
 
+  test('a turn nobody has seen is marked, and says so', () => {
+    draw(<StateMark state="idle" />)
+    expect(host.querySelector('[data-unseen]')).toBeNull()
+    draw(<StateMark state="idle" unseen />)
+    expect(host.querySelector('.mn-state')!.hasAttribute('data-unseen')).toBe(true)
+    expect(host.textContent).toBe(`${WORD.idle}, not seen yet`)
+  })
+
   test('a meter reads from 0 to 100 whatever it is given', () => {
     const read = (value: number) => {
       draw(<Meter value={value} label="context" />)

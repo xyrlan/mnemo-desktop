@@ -82,6 +82,15 @@ describe('the now column', () => {
     expect(card('Order status').textContent).toContain('94k of 200k')
   })
 
+  test('marks a turn nobody has seen, at now and not in the past', async () => {
+    const dark = titled('Dark theme').id
+    await act(async () => worldStore.setState({ world: { ...world, sessions: world.sessions.map((s) => (s.id === dark ? { ...s, unseen: true } : s)) } }))
+    expect(card('Dark theme').querySelector('.mn-state[data-unseen]')).not.toBeNull()
+    expect(card('Flaky snapshot').querySelector('[data-unseen]')).toBeNull()
+    await goTo({ at: NOW - 3 * HOUR })
+    expect(card('Dark theme').querySelector('[data-unseen]')).toBeNull()
+  })
+
   test('counts the lines and what waits', () => {
     expect($('.score-colhead')!.textContent).toBe('15 lines5 waiting')
   })

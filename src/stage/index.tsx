@@ -184,7 +184,7 @@ function Body({ world, session: s, entered, stageOn }: { world: World; session: 
           family.map((m, i) => (
             <button key={m.id} type="button" className="stage-chip" {...drawsSession(m.id)} data-state={m.state} aria-current={m.id === s.id ? 'true' : undefined} onClick={() => stageOn(m.id)}>
               {i === 0 && <span className="stage-chip-role">parent</span>}
-              <StateMark state={m.state} />
+              <StateMark state={m.state} unseen={m.unseen} />
               <span className="stage-chip-title">{m.title}</span>
               {pendingOf(world, m.id).length > 0 && <span className="stage-chip-waits">waits</span>}
             </button>

@@ -38,14 +38,19 @@ const SHAPE: Record<SessionState, ReactNode> = {
   ended: <circle r={2} />,
 }
 
-/** A session's state as a shape, and its word when asked. Never colour alone. */
-export function StateMark({ state, word = false, className }: { state: SessionState; word?: boolean; className?: string }) {
+/** What a screen reader hears after the state of a session whose turn nobody has seen. */
+export const UNSEEN_SAID = 'not seen yet'
+
+/** A session's state as a shape, and its word when asked. Never colour alone. `unseen`: its turn
+ *  ended while nobody looked (`Session.unseen`), a bright dot on the shape's shoulder. */
+export function StateMark({ state, word = false, unseen = false, className }: { state: SessionState; word?: boolean; unseen?: boolean; className?: string }) {
   return (
-    <span className={`mn-state ${className ?? ''}`} data-state={state}>
+    <span className={`mn-state ${className ?? ''}`} data-state={state} data-unseen={unseen || undefined} title={unseen ? 'Its turn ended while you looked elsewhere' : undefined}>
       <i className="mn-state-glyph" aria-hidden="true">
         <svg viewBox="-8 -8 16 16">{SHAPE[state]}</svg>
       </i>
       {word ? <span className="mn-state-word">{WORD[state]}</span> : <span className="mn-sr">{WORD[state]}</span>}
+      {unseen && <span className="mn-sr">, {UNSEEN_SAID}</span>}
     </span>
   )
 }
