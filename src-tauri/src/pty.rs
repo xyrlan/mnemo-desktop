@@ -4,32 +4,30 @@
 //! screen and scrollback of each (`pty/screen.rs`), and keeps them running while the app is
 //! closed or reloading. The app builds each shell's command as it always has, and hands the
 //! daemon the whole of it — program, arguments, environment, folder — over `ptyd.sock` in its
-//! app dir (`pty/wire.rs`). When the daemon cannot be had (no binary beside the app, as in
-//! `cargo test`; Windows; `MNEMO_NO_PTYD=1`) the same host runs in-process: a reload still finds
-//! its shells, a quit takes them along.
+//! app dir (`pty/wire.rs`), a Unix socket on macOS and Linux and a named pipe on Windows
+//! (`ipc.rs`). On Windows the daemon runs from a copy of itself in the app dir, so an update can
+//! write over the installed one (`pty/stage.rs`). When the daemon cannot be had (no binary beside
+//! the app, as in `cargo test`; `MNEMO_NO_PTYD=1`) the same host runs in-process: a reload still
+//! finds its shells, a quit takes them along.
 
 pub mod closing;
 mod host;
 mod screen;
 pub mod shells;
-// Most of it is the daemon protocol, which only unix speaks.
-#[cfg_attr(not(unix), allow(dead_code))]
 mod wire;
 
-#[cfg(unix)]
 mod client;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod server;
+#[cfg(windows)]
+mod stage;
 
 use crate::accounts::{PaneAccount, PaneAccounts};
 use host::{Host, Subscriber};
 use portable_pty::CommandBuilder;
 use std::path::{Path, PathBuf};
-#[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(unix)]
 use std::sync::{Arc, OnceLock};
-#[cfg(unix)]
 use wire::{Op, Spec};
 
 pub use wire::{Event, PaneId, PtyInfo, Report};
@@ -66,14 +64,12 @@ enum Hosting {
     Here(Host),
     /// The daemon, and the host that stands in for it when it could not be had at the first
     /// try. Once the daemon answered, the app never mixes in terminals of its own: ids could meet.
-    #[cfg(unix)]
     Daemon { remote: client::Remote, reached: AtomicBool, fallback: OnceLock<Host> },
 }
 
 /// Who serves a call.
 enum Via<'a> {
     Here(&'a Host),
-    #[cfg(unix)]
     Daemon(Arc<client::Conn>),
 }
 
@@ -210,7 +206,6 @@ impl PtyManager {
         // `cargo test` spawns panes through here too: they must not land in the app's own record.
         let record = (!cfg!(test)).then(|| crate::app_dir::app_dir().join(crate::accounts::PANES_FILE));
         let accounts = PaneAccounts::new(crate::accounts::Place::real(), record);
-        #[cfg(unix)]
         if let Some(bin) = daemon_binary() {
             return Self::with_daemon(crate::app_dir::app_dir().join(SOCKET), bin, shell_dir).with_accounts(accounts);
         }
@@ -230,7 +225,6 @@ impl PtyManager {
 
     /// Terminals held by the daemon at `socket`, started from `bin` when none answers there.
     /// Nothing is reached until the first call.
-    #[cfg(unix)]
     pub fn with_daemon(socket: PathBuf, bin: PathBuf, shell_dir: Option<PathBuf>) -> Self {
         let hosting = Hosting::Daemon { remote: client::Remote::new(socket, bin), reached: AtomicBool::new(false), fallback: OnceLock::new() };
         Self { shell_dir, hosting, accounts: None }
@@ -239,7 +233,6 @@ impl PtyManager {
     fn via(&self) -> Result<Via<'_>, String> {
         match &self.hosting {
             Hosting::Here(h) => Ok(Via::Here(h)),
-            #[cfg(unix)]
             Hosting::Daemon { remote, reached, fallback } => {
                 if let Some(h) = fallback.get() {
                     return Ok(Via::Here(h));
@@ -361,7 +354,6 @@ impl PtyManager {
     fn launch(&self, cmd: CommandBuilder, rows: u16, cols: u16, sink: Sink) -> Result<PaneId, String> {
         match self.via()? {
             Via::Here(h) => h.spawn(cmd, rows, cols, local(sink), |_| {}),
-            #[cfg(unix)]
             Via::Daemon(c) => {
                 let spec = Spec {
                     argv: cmd.get_argv().iter().map(|a| a.to_string_lossy().into_owned()).collect(),
@@ -387,7 +379,6 @@ impl PtyManager {
                 h.attach(id, local(sink), |s| snapshot = s.to_vec())?;
                 Ok(snapshot)
             }
-            #[cfg(unix)]
             Via::Daemon(c) => c.call(Op::Attach { id }, &[], Some((Some(id), Arc::new(sink)))).map(|(_, snapshot)| snapshot),
         }
     }
@@ -396,7 +387,6 @@ impl PtyManager {
     pub fn list(&self) -> Result<Vec<PtyInfo>, String> {
         match self.via()? {
             Via::Here(h) => Ok(h.list()),
-            #[cfg(unix)]
             Via::Daemon(c) => serde_json::from_value(c.call(Op::List, &[], None)?.0).map_err(|e| e.to_string()),
         }
     }
@@ -404,7 +394,6 @@ impl PtyManager {
     pub fn write(&self, id: PaneId, data: &[u8]) -> Result<(), String> {
         match self.via()? {
             Via::Here(h) => h.write(id, data),
-            #[cfg(unix)]
             Via::Daemon(c) => c.write(id, data),
         }
     }
@@ -412,7 +401,6 @@ impl PtyManager {
     pub fn resize(&self, id: PaneId, cols: u16, rows: u16) -> Result<(), String> {
         match self.via()? {
             Via::Here(h) => h.resize(id, cols, rows),
-            #[cfg(unix)]
             Via::Daemon(c) => c.call(Op::Resize { id, cols, rows }, &[], None).map(|_| ()),
         }
     }
@@ -422,7 +410,6 @@ impl PtyManager {
     pub fn pid(&self, id: PaneId) -> Option<u32> {
         match self.via().ok()? {
             Via::Here(h) => h.pid(id),
-            #[cfg(unix)]
             Via::Daemon(_) => self.list().ok()?.into_iter().find(|i| i.id == id && i.alive).map(|i| i.pid),
         }
     }
@@ -431,7 +418,6 @@ impl PtyManager {
     pub fn kill(&self, id: PaneId) {
         match self.via() {
             Ok(Via::Here(h)) => h.kill(id),
-            #[cfg(unix)]
             Ok(Via::Daemon(c)) => {
                 let _ = c.call(Op::Kill { id }, &[], None);
             }
@@ -445,7 +431,6 @@ impl PtyManager {
     pub fn busy(&self) -> Vec<closing::Busy> {
         let here = match &self.hosting {
             Hosting::Here(h) => Some(h),
-            #[cfg(unix)]
             Hosting::Daemon { fallback, .. } => fallback.get(),
         };
         let Some(host) = here else { return Vec::new() };
@@ -458,7 +443,6 @@ impl PtyManager {
     pub fn release(&self) {
         match &self.hosting {
             Hosting::Here(h) => h.kill_all(),
-            #[cfg(unix)]
             Hosting::Daemon { fallback, .. } => {
                 if let Some(h) = fallback.get() {
                     h.kill_all();
@@ -499,12 +483,11 @@ fn local(sink: Sink) -> Subscriber {
 }
 
 /// The daemon beside the app's own binary; `None` without one, or with `MNEMO_NO_PTYD=1`.
-#[cfg(unix)]
 fn daemon_binary() -> Option<PathBuf> {
     if std::env::var("MNEMO_NO_PTYD").is_ok_and(|v| v == "1") {
         return None;
     }
-    let bin = std::env::current_exe().ok()?.with_file_name(DAEMON_BIN);
+    let bin = std::env::current_exe().ok()?.with_file_name(format!("{DAEMON_BIN}{}", std::env::consts::EXE_SUFFIX));
     bin.is_file().then_some(bin)
 }
 
@@ -975,7 +958,6 @@ mod tests {
         assert!(m.write(id, b"x").is_err());
     }
 
-    #[cfg(unix)]
     fn tmp(tag: &str) -> PathBuf {
         let d = crate::testutil::temp_dir(&format!("pty-{tag}"));
         d
@@ -1148,17 +1130,24 @@ mod tests {
         assert!(s.contains(&*dir.file_name().unwrap().to_string_lossy()), "got {s:?}");
     }
 
-    // -- terminals held by a daemon (server.rs, in-process here; tests/ptyd.rs runs the binary) --
+    // -- terminals held by a daemon (server.rs, in-process here; tests/ptyd_bin.rs runs the binary) --
+    // Over `ipc.rs` on every OS: a Unix socket, or on Windows a named pipe.
 
-    #[cfg(unix)]
-    use std::os::unix::net::UnixListener;
+    use crate::ipc::{Listener, Stream};
     use std::time::Instant;
 
-    #[cfg(unix)]
+    /// How long a test waits for a shell. A Windows shell on a CI runner is slow to start.
+    const WAIT: Duration = Duration::from_secs(if cfg!(windows) { 30 } else { 5 });
+
+    /// `text` typed and entered, as a terminal sends it.
+    fn line(text: &str) -> Vec<u8> {
+        format!("{text}{}", if cfg!(windows) { "\r" } else { "\n" }).into_bytes()
+    }
+
     /// A daemon serving on a fresh socket, in this process. `Shutdown` only records itself.
     fn daemon(tag: &str) -> (PathBuf, Arc<server::Server>, mpsc::Receiver<()>) {
         let socket = tmp(tag).join(SOCKET);
-        let listener = UnixListener::bind(&socket).unwrap();
+        let listener = Listener::bind(&socket).unwrap();
         let (tx, rx) = mpsc::channel();
         let tx = std::sync::Mutex::new(tx);
         let srv = server::Server::new(Arc::new(Host::new(7_000)), move || {
@@ -1169,19 +1158,17 @@ mod tests {
         (socket, srv, rx)
     }
 
-    #[cfg(unix)]
     /// An app: talks to the daemon at `socket`, and has no binary to start one with.
     fn app(socket: &Path) -> PtyManager {
         PtyManager::with_daemon(socket.to_path_buf(), PathBuf::from("/nonexistent/mnemo-desktop-ptyd"), None)
     }
 
     /// The other half of the question on close (#338): what the daemon holds runs on.
-    #[cfg(unix)]
     #[test]
     fn closing_asks_nothing_over_terminals_the_daemon_holds() {
         let (socket, srv, _rx) = daemon("closing");
         let m = app(&socket);
-        let (id, _out) = sh(&m, "sleep 60; :");
+        let (id, _out) = sh(&m, either("sleep 60; :", "ping -n 60 127.0.0.1"));
         let pid = m.pid(id).expect("a running shell");
         eventually("the shell to start its program", || crate::procs::table().is_ok_and(|t| !t.children(&[pid]).is_empty()));
         assert!(m.busy().is_empty(), "the daemon keeps it: nothing to ask");
@@ -1190,11 +1177,10 @@ mod tests {
         drop(srv);
     }
 
-    #[cfg(unix)]
-    /// Output until `want` shows up, within 5 s.
+    /// Output until `want` shows up, within `WAIT`.
     fn until(rx: &mpsc::Receiver<Event>, want: &str) -> String {
         let mut out = Vec::new();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + WAIT;
         while Instant::now() < deadline && !String::from_utf8_lossy(&out).contains(want) {
             if let Ok(Event::Output(b)) = rx.recv_timeout(Duration::from_millis(50)) {
                 out.extend(b);
@@ -1203,16 +1189,14 @@ mod tests {
         String::from_utf8_lossy(&out).into_owned()
     }
 
-    #[cfg(unix)]
     fn eventually(what: &str, mut f: impl FnMut() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + WAIT;
         while !f() {
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(20));
         }
     }
 
-    #[cfg(unix)]
     fn recorder() -> (Sink, mpsc::Receiver<Event>) {
         let (tx, rx) = mpsc::channel();
         (
@@ -1223,15 +1207,15 @@ mod tests {
         )
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_shell_outlives_the_app_and_the_next_one_attaches_with_its_screen() {
         let (socket, srv, _) = daemon("keep");
         let first = app(&socket);
-        let (id, rx) = sh(&first, "printf 'ready\\n'; while read x; do printf 'got:%s\\n' \"$x\"; done");
+        let script = either("printf 'ready\\n'; while read x; do printf 'got:%s\\n' \"$x\"; done", "echo ready& for /l %i in (1,0,2) do @(set /p x=& echo got:!x!)");
+        let (id, rx) = sh(&first, script);
         assert!((7_000..8_000).contains(&id), "the daemon's ids, not the app's: {id}");
         assert!(until(&rx, "ready").contains("ready"));
-        first.write(id, b"one\n").unwrap();
+        first.write(id, &line("one")).unwrap();
         assert!(until(&rx, "got:one").contains("got:one"));
         eventually("the app to connect", || srv.clients() == 1);
 
@@ -1246,15 +1230,15 @@ mod tests {
         let second = app(&socket);
         let listed = second.list().unwrap();
         assert_eq!(listed.len(), 1);
-        let home = std::env::var("HOME").unwrap();
+        let home = home_dir().unwrap().to_string_lossy().into_owned();
         assert_eq!((listed[0].id, listed[0].alive, listed[0].cwd.as_str()), (id, true, home.as_str()));
         assert_eq!(second.pid(id), Some(listed[0].pid));
 
         let (sink, rx2) = recorder();
         let snapshot = String::from_utf8(second.attach(id, sink).unwrap()).unwrap();
-        assert!(snapshot.starts_with("\x1b[8;24;80t"), "{snapshot:?}");
+        assert!(snapshot.starts_with(&format!("\x1b[8;24;{COLS}t")), "{snapshot:?}");
         assert!(snapshot.contains("ready") && snapshot.contains("got:one"), "{snapshot:?}");
-        second.write(id, b"two\n").unwrap();
+        second.write(id, &line("two")).unwrap();
         assert!(until(&rx2, "got:two").contains("got:two"));
         second.resize(id, 100, 30).unwrap();
 
@@ -1263,12 +1247,11 @@ mod tests {
         assert_eq!(second.pid(id), None);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_shell_that_ended_while_the_app_was_away_is_listed_dead_until_killed() {
         let (socket, _srv, _) = daemon("dead");
         let first = app(&socket);
-        let (id, rx) = sh(&first, "read x; exit 4");
+        let (id, rx) = sh(&first, either("read x; exit 4", "set /p x= & exit 4"));
         drop(first);
         drop(rx);
         let second = app(&socket);
@@ -1277,7 +1260,7 @@ mod tests {
         let third = app(&socket);
         let (sink, _) = recorder();
         third.attach(id, sink).unwrap();
-        third.write(id, b"\n").unwrap();
+        third.write(id, &line("")).unwrap();
         eventually("the exit", || second.list().unwrap().first().is_some_and(|i| !i.alive));
         let (sink, _) = recorder();
         assert!(second.attach(id, sink).unwrap_err().contains("exited"));
@@ -1287,7 +1270,6 @@ mod tests {
 
     /// #405: what is typed, pasted or dictated into a pane whose shell ended, or into no pane,
     /// fails through the daemon as it does in process (`write_after_exit_is_error`).
-    #[cfg(unix)]
     #[test]
     fn a_write_through_the_daemon_to_a_shell_that_exited_or_to_no_pane_fails() {
         let (socket, _srv, _) = daemon("wexit");
@@ -1299,67 +1281,63 @@ mod tests {
         assert_eq!(m.write(999_999, b"x").unwrap_err(), "pane 999999 not found");
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_write_through_the_daemon_reaches_a_live_shell() {
         let (socket, _srv, _) = daemon("wlive");
         let m = app(&socket);
-        let (id, rx) = sh(&m, "read x; printf 'got:%s' \"$x\"; exit 0");
-        m.write(id, b"abc\n").unwrap();
+        let (id, rx) = sh(&m, either("read x; printf 'got:%s' \"$x\"; exit 0", "set /p x= & echo got:!x! & exit 0"));
+        m.write(id, &line("abc")).unwrap();
         let (out, exit) = collect(&rx);
         assert!(String::from_utf8_lossy(&out).contains("got:abc"), "{out:?}");
         assert_eq!(exit, Some(Some(0)));
         // A shell the app attached to after it started takes what is typed too.
-        let (id, _) = sh(&m, "read x; printf 'then:%s' \"$x\"; read y");
+        let (id, _) = sh(&m, either("read x; printf 'then:%s' \"$x\"; read y", "set /p x= & echo then:!x! & set /p y="));
         let second = app(&socket);
         let (sink, rx2) = recorder();
         second.attach(id, sink).unwrap();
-        second.write(id, b"def\n").unwrap();
+        second.write(id, &line("def")).unwrap();
         assert!(until(&rx2, "then:def").contains("then:def"));
         second.kill(id);
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_attached_app_hears_output_and_exit_and_the_one_it_replaced_does_not() {
         let (socket, _srv, _) = daemon("move");
         let a = app(&socket);
-        let (id, rx_a) = sh(&a, "read x; printf 'late:%s' \"$x\"; exit 5");
+        let (id, rx_a) = sh(&a, either("read x; printf 'late:%s' \"$x\"; exit 5", "set /p x= & echo late:!x! & exit 5"));
         let b = app(&socket);
         let (sink, rx_b) = recorder();
         b.attach(id, sink).unwrap();
-        a.write(id, b"z\n").unwrap();
+        a.write(id, &line("z")).unwrap();
         let out = until(&rx_b, "late:z");
         assert!(out.contains("late:z"), "{out:?}");
         eventually("the exit", || rx_b.try_iter().any(|e| e == Event::Exit(Some(5))));
         assert!(rx_a.try_iter().all(|e| matches!(e, Event::Output(ref b) if !String::from_utf8_lossy(b).contains("late"))));
     }
 
-    #[cfg(unix)]
     #[test]
     fn no_daemon_and_no_binary_means_terminals_held_in_process() {
         let socket = tmp("none").join(SOCKET);
         let m = app(&socket);
-        let (id, rx) = sh(&m, "printf here");
+        let (id, rx) = sh(&m, either("printf here", "echo here"));
         // The first id of an in-process launch's block (`Host::default`), not a daemon's.
         assert_eq!(id % 1_000, 1, "{id}");
         assert!(until(&rx, "here").contains("here"));
         // The same host keeps answering: no second attempt at a daemon.
-        let (id2, _) = sh(&m, "true");
+        let (id2, _) = sh(&m, either("true", "exit 0"));
         assert_eq!(id2, id + 1);
         m.release();
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_daemon_of_another_version_is_asked_to_leave() {
         use wire::{frame, read_frame, Message, Request};
         let socket = tmp("old").join(SOCKET);
-        let listener = UnixListener::bind(&socket).unwrap();
+        let listener = Listener::bind(&socket).unwrap();
         let (tx, asked) = mpsc::channel();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
+                let mut stream: Stream = stream.unwrap();
                 let mut input = stream.try_clone().unwrap();
                 while let Ok(Some((head, _))) = read_frame(&mut input) {
                     let req: Request = serde_json::from_slice(&head).unwrap();
@@ -1378,19 +1356,18 @@ mod tests {
         });
         let m = app(&socket);
         // It cannot start one of its own (no binary): terminals stay in-process.
-        let (_, rx) = sh(&m, "printf fine");
+        let (_, rx) = sh(&m, either("printf fine", "echo fine"));
         assert!(until(&rx, "fine").contains("fine"));
         assert_eq!(asked.recv_timeout(Duration::from_secs(5)), Ok(Op::Shutdown));
     }
 
-    #[cfg(unix)]
     #[test]
     fn when_the_daemon_dies_its_terminals_end_and_calls_fail_instead_of_hanging() {
         use wire::{frame, read_frame, Message, Request};
         let socket = tmp("dies").join(SOCKET);
-        let listener = UnixListener::bind(&socket).unwrap();
+        let listener = Listener::bind(&socket).unwrap();
         std::thread::spawn(move || {
-            let mut stream = listener.incoming().next().unwrap().unwrap();
+            let mut stream: Stream = listener.incoming().next().unwrap().unwrap();
             let mut input = stream.try_clone().unwrap();
             while let Ok(Some((head, _))) = read_frame(&mut input) {
                 let req: Request = serde_json::from_slice(&head).unwrap();
@@ -1410,7 +1387,7 @@ mod tests {
             }
         });
         let m = app(&socket);
-        let (id, rx) = sh(&m, "true");
+        let (id, rx) = sh(&m, either("true", "exit 0"));
         assert_eq!(id, 42);
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(Event::Output(b"hi".to_vec())));
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(Event::Exit(None)));

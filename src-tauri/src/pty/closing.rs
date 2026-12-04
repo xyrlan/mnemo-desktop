@@ -1,6 +1,6 @@
 //! What closing the window would end. Where a daemon holds the terminals they run on, and
-//! nothing is asked; where the app holds them itself (Windows, or no daemon to be had) they end
-//! with it, so the window asks first when one of them is running something (#338).
+//! nothing is asked; where the app holds them itself (no daemon to be had) they end with it, so
+//! the window asks first when one of them is running something (#338).
 
 use super::wire::PtyInfo;
 

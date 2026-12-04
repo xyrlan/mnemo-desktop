@@ -10,6 +10,10 @@ MIT, from [microsoft/terminal](https://github.com/microsoft/terminal): `LICENSE`
 `win/psuedocon.rs`), and that `conpty.dll` starts the `OpenConsole.exe` in the `x64` folder next
 to itself. With no `x64/OpenConsole.exe` beside it, a pane's shell never shows anything.
 
+The terminal daemon, `mnemo-desktop-ptyd.exe`, which holds the panes, runs from a copy of itself
+in the app dir with these two copied beside it the same way (`src/pty/stage.rs`), so that an
+update can write over the installed ones while terminals run.
+
 ## Why
 
 The pseudoconsole Windows 10 has in `kernel32.dll` scrolls a pane's output out of the screen
