@@ -1,6 +1,6 @@
 import { subscribeAgentEvents } from '../agents/events'
 import { notifyAgent } from '../agents/notify'
-import { fleetStore, subscribePolledMoves } from '../fleet/store'
+import { fleetStore, reportedSession, subscribePolledMoves } from '../fleet/store'
 import { missionStore } from '../mission/app-store'
 import { openFigure } from '../nexus/outside'
 import { nexusStore } from '../nexus/store'
@@ -20,6 +20,7 @@ let focused = typeof document !== 'undefined' && document.hasFocus()
 export const notifier = createNotifier({
   subscribe: subscribeAgentEvents,
   polled: subscribePolledMoves,
+  reported: reportedSession,
   repos: () => fleetStore.getState().repos,
   shown: () => shownSession(nexusStore.getState(), fleetStore.getState().repos),
   focused: () => focused,

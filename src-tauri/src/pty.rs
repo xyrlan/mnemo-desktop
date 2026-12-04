@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use wire::{Op, Spec};
 
-pub use wire::{Event, PaneId, PtyInfo};
+pub use wire::{Event, PaneId, PtyInfo, Report};
 
 pub type Sink = Box<dyn Fn(Event) + Send + Sync + 'static>;
 
@@ -720,7 +720,7 @@ mod windows_path_tests {
             match rx.recv_timeout(Duration::from_millis(200)) {
                 Ok(Event::Output(b)) => printed.extend(b),
                 Ok(Event::Exit(code)) => exit = Some(code),
-                Err(_) => {}
+                Ok(Event::Status(_)) | Err(_) => {}
             }
         }
         m.kill(id);
@@ -814,7 +814,7 @@ mod tests {
                     exit = Some(code);
                     break;
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Ok(Event::Status(_)) | Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(_) => break,
             }
         }

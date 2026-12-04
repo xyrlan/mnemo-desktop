@@ -153,8 +153,12 @@ impl Host {
             return Err(format!("pane {id} has exited"));
         }
         let snapshot = st.screen.snapshot();
-        st.sub = Some(sub);
         announce(&snapshot);
+        // What the program last said of itself, which it may have said while nobody listened.
+        if let Some(r) = st.screen.report() {
+            (sub.send)(id, Event::Status(Some(r.clone())));
+        }
+        st.sub = Some(sub);
         Ok(())
     }
 
@@ -289,9 +293,18 @@ fn pump(id: PaneId, mut reader: Box<dyn Read + Send>, exit: impl FnOnce() -> Opt
                 Ok(n) => {
                     let mut st = lock(&session.state);
                     st.screen.feed(&buf[..n]);
+                    // Answered here whether or not anyone is attached, and before the chunk goes
+                    // on: what the pane's xterm answers to the rest of it comes after.
+                    let answers = st.screen.answers();
+                    if !answers.is_empty() {
+                        let _ = session.input.send(answers);
+                    }
+                    let report = st.screen.report_change();
                     // Sent under the lock: an attach lands wholly before or after this chunk,
                     // so the chunk is in its snapshot or reaches it, never both.
-                    let gone = st.sub.as_ref().is_some_and(|sub| !(sub.send)(id, Event::Output(buf[..n].to_vec())));
+                    let gone = st.sub.as_ref().is_some_and(|sub| {
+                        !(sub.send)(id, Event::Output(buf[..n].to_vec())) || report.is_some_and(|r| !(sub.send)(id, Event::Status(r)))
+                    });
                     if gone {
                         st.sub = None;
                     }
@@ -307,6 +320,10 @@ fn pump(id: PaneId, mut reader: Box<dyn Read + Send>, exit: impl FnOnce() -> Opt
         let mut st = lock(&session.state);
         st.exit = Some(code);
         if let Some(sub) = st.sub.take() {
+            // A program killed before it could clear its report leaves it standing: it ends here.
+            if st.screen.report().is_some() {
+                (sub.send)(id, Event::Status(None));
+            }
             (sub.send)(id, Event::Exit(code));
         }
         st.killed
@@ -396,7 +413,7 @@ mod tests {
                     }
                 }
                 Ok(Event::Exit(code)) => return (String::from_utf8_lossy(&out).into_owned(), Some(code)),
-                Err(_) => {}
+                Ok(Event::Status(_)) | Err(_) => {}
             }
         }
         (String::from_utf8_lossy(&out).into_owned(), None)
@@ -622,6 +639,70 @@ mod tests {
         assert_eq!(host.list().iter().find(|i| i.id == y).unwrap().cwd, "/");
         host.kill_all();
         wait_for("all gone", || host.running() == 0);
+    }
+
+    /// The next report `rx` hears, within `WAIT`.
+    fn next_status(rx: &mpsc::Receiver<Event>) -> Option<super::super::wire::Report> {
+        let deadline = Instant::now() + WAIT;
+        while Instant::now() < deadline {
+            if let Ok(Event::Status(r)) = rx.recv_timeout(Duration::from_millis(50)) {
+                return r;
+            }
+        }
+        panic!("no report heard");
+    }
+
+    /// The probe is answered beside the PTY, with no one attached: the program reads the
+    /// answer back, as hex, onto its screen. Unix only: the ConPTY in Windows itself drops the
+    /// answer on its way in (the installer ships one that passes it, `vendor/conpty`).
+    #[test]
+    #[cfg_attr(windows, ignore = "the ConPTY in Windows drops the answer; the script is sh")]
+    fn a_probe_is_answered_with_nobody_attached() {
+        let host = Host::default();
+        let (tx, rx) = mpsc::channel::<Event>();
+        drop(rx);
+        let sub = Subscriber { owner: 0, send: Box::new(move |_, e| tx.send(e).is_ok()) };
+        let id = start(&host, "stty raw -echo; printf '\\033]7501;?\\033\\\\'; head -c 10 | od -An -tx1; sleep 30", sub);
+        wait_for("the answer read back", || {
+            let s = host.get(id).unwrap();
+            let mut st = lock(&s.state);
+            let shown: String = String::from_utf8_lossy(&st.screen.snapshot()).split_whitespace().collect();
+            st.sub.is_none() && shown.contains("1b5d373530313b3f1b5c")
+        });
+        host.kill(id);
+    }
+
+    /// A report reaches the subscriber, a pane attached later is told the one standing, and a
+    /// program that ends with one standing takes it along.
+    #[test]
+    #[cfg_attr(windows, ignore = "the script is sh")]
+    fn reports_reach_the_pane_and_end_with_the_program() {
+        use super::super::wire::Report;
+        let working = Report { state: "working".into(), kind: None, msg: None };
+        let host = Host::default();
+        let (first, rx1) = recorder(1);
+        let script = "printf '\\033]7501;state=working:app=claude-code\\007'; read x; printf '\\033]7501;state=clear\\007'; read y; printf '\\033]7501;state=done:app=claude-code\\007'; read z";
+        let id = start(&host, script, first);
+        assert_eq!(next_status(&rx1), Some(working.clone()));
+
+        let (second, rx2) = recorder(2);
+        host.attach(id, second, |_| {}).unwrap();
+        assert_eq!(next_status(&rx2), Some(working), "told on attach");
+        host.write(id, b"\n").unwrap();
+        assert_eq!(next_status(&rx2), None, "cleared");
+        host.write(id, b"\n").unwrap();
+        assert_eq!(next_status(&rx2), Some(Report { state: "done".into(), kind: None, msg: None }));
+        host.kill(id);
+        let mut rest = Vec::new();
+        let deadline = Instant::now() + WAIT;
+        while !rest.iter().any(|e| matches!(e, Event::Exit(_))) && Instant::now() < deadline {
+            match rx2.recv_timeout(Duration::from_millis(50)) {
+                Ok(Event::Output(_)) | Err(_) => {}
+                Ok(e) => rest.push(e),
+            }
+        }
+        assert!(matches!(rest[..], [Event::Status(None), Event::Exit(_)]), "{rest:?}");
+        assert!(rx1.try_iter().all(|e| !matches!(e, Event::Status(_))), "the first pane heard nothing after the attach");
     }
 
     #[test]

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { AgentEvent } from '../agents/events'
+import type { PaneReport } from '../agents/reports'
 import { createFleet } from '../fleet/create'
 import { HOOK_TRUST_MS } from '../fleet/model'
 import type { WorktreeInfo } from '../fleet/upstream'
@@ -32,17 +33,21 @@ let mission: Snapshot
 let native: Array<[string, string]>
 const offs: Array<() => void> = []
 
-function app(opts: { hooks: boolean }) {
+/** `panes`: the terminal panes, with the session each runs once the app has learnt it. */
+function app(opts: { hooks: boolean; panes?: Record<number, { id: number; sessionId?: string }> }) {
   const hooks = new Set<(e: AgentEvent) => void>()
   const changed = new Set<() => void>()
+  const reports = new Set<(paneId: number, report: PaneReport | null) => void>()
+  const panes = opts.panes ?? {}
   const fleet = createFleet(
     {
       home: () => HOME,
       mission: () => mission,
-      panes: () => ({}),
+      panes: () => panes,
       shown: () => ROOT,
       listWorktrees: async () => TREES,
       subscribeAgentEvents: (cb) => (hooks.add(cb), () => void hooks.delete(cb)),
+      subscribePaneReports: (cb) => (reports.add(cb), () => void reports.delete(cb)),
       onChange: (cb) => (changed.add(cb), () => void changed.delete(cb)),
       reload: async () => {},
       now: () => t,
@@ -53,6 +58,7 @@ function app(opts: { hooks: boolean }) {
   const notifier = createNotifier({
     subscribe: (cb) => (hooks.add(cb), () => void hooks.delete(cb)),
     polled: fleet.onPolledMove,
+    reported: fleet.reported,
     repos: () => fleet.store.getState().repos,
     shown: () => null,
     focused: () => false,
@@ -74,6 +80,15 @@ function app(opts: { hooks: boolean }) {
     hook(e: Omit<AgentEvent, 'at'>) {
       if (opts.hooks) hooks.forEach((cb) => cb({ ...e, at: t }))
     },
+    report(paneId: number, report: PaneReport | null) {
+      reports.forEach((cb) => cb(paneId, report))
+    },
+    /** The app learnt which session pane `paneId` runs (`learnSession`). */
+    learn(paneId: number, sessionId: string) {
+      panes[paneId] = { id: paneId, sessionId }
+      changed.forEach((cb) => cb())
+    },
+    fleet,
     settle: () => new Promise((r) => setTimeout(r, 0)),
   }
 }
@@ -142,4 +157,54 @@ test('a dispatched child’s question notifies, though children send no hooks on
   a.later(30_000)
   a.poll([], [{ ...working, tempo: 'blocked', needs: 'which colour for the badge?' }])
   expect(native).toEqual([['app · c-cards', 'which colour for the badge?']])
+})
+
+test('a pane that knows its session but never reports: the same notifications as before, hooks or not', async () => {
+  await life(app({ hooks: true, panes: { 4: { id: 4, sessionId: 's' } } }))
+  expect(native).toEqual([
+    ['app · login', 'Claude needs your permission to use Bash'],
+    ['app · login', 'Finished: Fix login'],
+  ])
+  native = []
+  offs.splice(0).forEach((off) => off())
+  await life(app({ hooks: false, panes: { 4: { id: 4, sessionId: 's' } } }))
+  expect(native).toEqual([
+    ['app · login', 'Claude needs your permission'],
+    ['app · login', 'Finished: Fix login'],
+  ])
+})
+
+// What Claude Code 2.1.336 reported for an AskUserQuestion, answered, then the turn's end
+// (`src-tauri/src/pty/screen.rs`), with the hooks and polls that come along on macOS and Linux.
+async function askedAndAnswered(a: ReturnType<typeof app>) {
+  await a.settle()
+  a.poll([busy(WT)])
+  a.learn(4, 's')
+  a.report(4, { state: 'working' })
+  a.later(5_000)
+  a.report(4, { state: 'blocked', kind: 'question', msg: 'answer: Do you prefer red or blue? (Red · Blue)' })
+  a.hook({ sessionId: 's', cwd: WT, kind: 'notification', message: 'Claude needs your permission to use AskUserQuestion' })
+  a.later(HOOK_TRUST_MS)
+  a.poll([asking(WT)])
+  a.later(5_000)
+  a.hook({ sessionId: 's', cwd: WT, kind: 'prompt', message: 'Blue' })
+  a.report(4, { state: 'working' })
+  a.later(SOUND_GAP_MS)
+  a.report(4, { state: 'done' })
+  a.hook({ sessionId: 's', cwd: WT, kind: 'stop' })
+  a.later(HOOK_TRUST_MS)
+  a.poll([busy(WT)])
+}
+
+test('a pane that reports: its reports alone notify, a question as a question, hooks or not', async () => {
+  await askedAndAnswered(app({ hooks: true }))
+  const said = [
+    ['app · login', 'answer: Do you prefer red or blue? (Red · Blue)'],
+    ['app · login', 'Finished: Fix login'],
+  ]
+  expect(native).toEqual(said)
+  native = []
+  offs.splice(0).forEach((off) => off())
+  await askedAndAnswered(app({ hooks: false }))
+  expect(native).toEqual(said)
 })
