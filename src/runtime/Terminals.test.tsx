@@ -204,3 +204,80 @@ test('the terminal on stage takes the keys when it is active, and not from a fie
   expect(document.activeElement).toBe(byLabel('terminal 1'))
   frame.mockRestore()
 })
+
+describe('a peek over the stage', () => {
+  /** The stage draws `alpha`; a peek over it draws `peek`, while there is one. */
+  function stageAndPeek(b: ReturnType<typeof bench>) {
+    function Console() {
+      const [peek, setPeek] = useState<string | null>(null)
+      return (
+        <>
+          <button onClick={() => setPeek('beta')}>peek beta</button>
+          <button onClick={() => setPeek('alpha')}>peek alpha</button>
+          <button onClick={() => setPeek(null)}>close</button>
+          <div data-stage-box>
+            <b.LiveTerminal sessionId="alpha" active />
+          </div>
+          {peek && (
+            <div data-peek-box>
+              <b.LiveTerminal sessionId={peek} active={false} place="peek" />
+            </div>
+          )}
+        </>
+      )
+    }
+    render(
+      <StrictMode>
+        <Console />
+      </StrictMode>,
+    )
+  }
+  const inStage = (pane: number) => !!terminal(pane)?.closest('[data-stage-box]')
+  const inPeek = (pane: number) => !!terminal(pane)?.closest('[data-peek-box]')
+
+  test('the staged view stays in its box, active and drawn, mounted once, while another is looked at', () => {
+    const b = bench()
+    b.hold('alpha', 1)
+    b.hold('beta', 2)
+    stageAndPeek(b)
+    const box = terminal(1)!.parentElement
+    act(() => byText('peek beta').click())
+    expect(inPeek(2)).toBe(true)
+    expect(terminal(2)?.dataset.viewActive).toBe('true')
+    // The stage's: the same box, where it was, still the one on screen.
+    expect(inStage(1)).toBe(true)
+    expect(terminal(1)?.parentElement).toBe(box)
+    expect(terminal(1)?.dataset.viewActive).toBe('true')
+    expect(b.drawn()).toBe('pane:1')
+    act(() => byText('close').click())
+    expect(parked(2)).toBe(true)
+    expect(terminal(2)?.dataset.viewActive).toBe('false')
+    expect(inStage(1)).toBe(true)
+    expect(b.drawn()).toBe('pane:1')
+    expect(b.life).toEqual(['mount 1', 'mount 2'])
+  })
+
+  test('a peek at the terminal on stage takes nothing from it', () => {
+    const b = bench()
+    b.hold('alpha', 1)
+    stageAndPeek(b)
+    act(() => byText('peek alpha').click())
+    expect(inStage(1)).toBe(true)
+    expect(b.drawn()).toBe('pane:1')
+    act(() => byText('close').click())
+    expect(inStage(1)).toBe(true)
+    expect(terminal(1)?.dataset.viewActive).toBe('true')
+  })
+
+  test('the peeked terminal does not take the keys', () => {
+    const b = bench()
+    b.hold('alpha', 1)
+    b.hold('beta', 2)
+    stageAndPeek(b)
+    act(() => byText('peek beta').click())
+    act(() => vi.runAllTimers())
+    expect(document.activeElement?.closest('[data-peek-box]')).toBeNull()
+    expect(b.focus()).toBe(true)
+    expect(document.activeElement?.closest('[data-stage-box]')).not.toBeNull()
+  })
+})

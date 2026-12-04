@@ -50,6 +50,9 @@ function typingElsewhere(): boolean {
   return el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)
 }
 
+/** Where a `LiveTerminal` stands: on the stage, or in a peek over it. */
+export type Place = 'stage' | 'peek'
+
 export function createTerminals(d: TerminalsDeps) {
   /** Where the views wait while no `LiveTerminal` shows them. */
   const park = document.createElement('div')
@@ -75,11 +78,12 @@ export function createTerminals(d: TerminalsDeps) {
     return box
   }
 
-  /** The terminal a `LiveTerminal` draws now, by its session's key. */
-  const shown = createStore<{ at: string | null }>(() => ({ at: null }))
+  /** The terminals `LiveTerminal`s draw now, by their sessions' keys: the stage's, and the one
+   *  looked at over it (a peek). Each place has its own: a peek never takes the stage's. */
+  const shown = createStore<Record<Place, string | null>>(() => ({ stage: null, peek: null }))
 
   function Held({ at, tab, pty }: { at: string; tab: string; pty: number }) {
-    const here = useStore(shown, (s) => s.at === at)
+    const here = useStore(shown, (s) => s.stage === at || s.peek === at)
     const close = useCallback(() => d.close(tab), [tab])
     const props = useMemo(() => ({ present: true, name: viewName(at), close, active: here }), [at, close, here])
     const Terminal = d.terminal
@@ -119,7 +123,7 @@ export function createTerminals(d: TerminalsDeps) {
   root.render(<Pool />)
 
   function focus(): boolean {
-    const at = shown.getState().at
+    const at = shown.getState().stage
     const input = at === null ? null : boxes.get(at)?.querySelector<HTMLElement>('.xterm textarea')
     if (!input) return false
     input.focus()
@@ -128,23 +132,25 @@ export function createTerminals(d: TerminalsDeps) {
 
   /** `LiveTerminal`'s body: the box the staged session's view is moved into, and what is said
    *  while there is none to move. */
-  function LiveTerminal({ sessionId, active }: { sessionId: string; active: boolean }) {
+  function LiveTerminal({ sessionId, active, place = 'stage' }: { sessionId: string; active: boolean; place?: Place }) {
     const slot = useRef<HTMLDivElement>(null)
     const key = useSyncExternalStore(d.hosting.subscribe, () => keyOf(d.hosting.view(sessionId)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const view = useMemo(() => d.hosting.view(sessionId), [sessionId, key])
-    const at = view.state === 'held' && view.pty !== null ? view.key : null
+    const held = view.state === 'held' && view.pty !== null ? view.key : null
+    // A peek never takes the box the stage shows: that one view stays where it is, at its size.
+    const at = place === 'peek' && held !== null && shown.getState().stage === held ? null : held
 
     useLayoutEffect(() => {
       if (at === null || !slot.current) return
       const box = boxOf(at)
       slot.current.appendChild(box)
-      shown.setState({ at })
+      shown.setState({ [place]: at })
       return () => {
         if (boxes.get(at) === box) park.appendChild(box)
-        if (shown.getState().at === at) shown.setState({ at: null })
+        if (shown.getState()[place] === at) shown.setState({ [place]: null })
       }
-    }, [at])
+    }, [at, place])
 
     // It takes the keys when it comes on stage active, and when it turns active.
     useEffect(() => {
@@ -180,7 +186,7 @@ export function createTerminals(d: TerminalsDeps) {
     LiveTerminal,
     focus,
     /** The session key of the terminal a `LiveTerminal` draws now, or null. */
-    drawn: (): string | null => shown.getState().at,
+    drawn: (): string | null => shown.getState().stage,
     onDrawn: (fn: () => void): (() => void) => shown.subscribe(fn),
     dispose() {
       // Not while React is committing the tree that asked for the stop.

@@ -23,9 +23,11 @@ export interface Route {
   wide: boolean
   /** The command line is open. */
   command: boolean
+  /** The session looked at over the stage, without taking the one on stage off it. */
+  peek: string | null
 }
 
-export const HOME: Route = { view: 'orbit', session: null, reading: 'context', at: null, pending: null, panel: null, wide: false, command: false }
+export const HOME: Route = { view: 'orbit', session: null, reading: 'context', at: null, pending: null, panel: null, wide: false, command: false, peek: null }
 
 const VIEWS: View[] = ['orbit', 'console', 'score']
 const READINGS: Reading[] = ['context', 'memory', 'sight']
@@ -44,6 +46,7 @@ export function parse(hash: string): Route {
     panel: (q.get('panel') as PanelId) || null,
     wide: q.get('wide') === '1',
     command: q.get('cmd') === '1',
+    peek: q.get('pk'),
   }
 }
 
@@ -57,6 +60,7 @@ export function format(r: Route): string {
   if (r.panel) q.set('panel', r.panel)
   if (r.wide) q.set('wide', '1')
   if (r.command) q.set('cmd', '1')
+  if (r.peek) q.set('pk', r.peek)
   return '#' + q.toString()
 }
 
@@ -106,4 +110,14 @@ export const go = (patch: Partial<Route>): void => routeStore.getState().go(patc
 export const select = (session: string | null): void => go({ session, pending: null })
 
 /** Put a session on Console's stage: what opening it means in every view. */
-export const openOnStage = (session: string): void => go({ view: 'console', session, pending: null, panel: null })
+export const openOnStage = (session: string): void => go({ view: 'console', session, pending: null, panel: null, peek: null })
+
+/** Look at a session over the stage, or stop looking (null). The stage keeps its session. */
+export const peekAt = (session: string | null): void => go({ peek: session })
+
+/** A click on a session: with Alt held it is looked at over the stage (`peekAt`), else `open`. */
+export function openOrPeek(session: string, e: { altKey: boolean; preventDefault(): void }, open: (session: string) => void): void {
+  if (!e.altKey) return open(session)
+  e.preventDefault()
+  peekAt(session)
+}

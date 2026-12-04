@@ -72,3 +72,13 @@ scenario('next-stage-refused', {
     await page.keyboard.press('Enter')
   },
 })
+
+// A peek: P looks at the parent's first child over the stage, and the parent stays on it.
+scenario('next-stage-peek', {
+  ...on('Idempotent retries'),
+  drive: async (page) => {
+    await page.locator('[data-stage]').focus()
+    await page.keyboard.press('p')
+    await page.waitForTimeout(SETTLED)
+  },
+})

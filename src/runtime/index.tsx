@@ -25,15 +25,16 @@ export function canHost(session: Session): boolean {
 }
 
 /** The session's real terminal. `active`: it is the one on stage and takes the keys. Only
- *  rendered for a session `canHost` accepts. It fills the box it is given.
+ *  rendered for a session `canHost` accepts. It fills the box it is given. `place`: on the
+ *  stage, or in a peek over it; a peek leaves the stage's terminal where it is, at its size.
  *
  *  `sessionId` is a session's id, or the id of a terminal the app holds that is no session of
  *  the world (a shell, a command: `useHosted`). */
-export function LiveTerminal({ sessionId, active }: { sessionId: string; active: boolean }) {
+export function LiveTerminal({ sessionId, active, place = 'stage' }: { sessionId: string; active: boolean; place?: 'stage' | 'peek' }) {
   const runtime = useStore(runtimeStore, (s) => s.runtime)
   if (!runtime) return <div data-live-terminal={sessionId} data-active={active || undefined} />
   const Terminal = runtime.Terminal
-  return <Terminal sessionId={sessionId} active={active} />
+  return <Terminal sessionId={sessionId} active={active} place={place} />
 }
 
 let started: { count: number; stop: () => void } | null = null

@@ -7,7 +7,7 @@ import type { Route, View } from '../world/route'
 import { childrenOf, isPresent, rootOf, rosterOrder, sessionOf } from '../world/store'
 import type { Pending, Session, World } from '../world/types'
 
-export type FleetKey = 'up' | 'down' | 'left' | 'right' | 'back' | 'next' | 'answer' | 'reply' | 'orbit' | 'console' | 'score' | 'enter' | 'command' | 'escape' | 'sheet' | 'menu' | 'project'
+export type FleetKey = 'up' | 'down' | 'left' | 'right' | 'back' | 'next' | 'answer' | 'reply' | 'orbit' | 'console' | 'score' | 'enter' | 'command' | 'escape' | 'sheet' | 'menu' | 'project' | 'peek'
 
 /** Where the press landed. terminal: the session's own keys. field: a text field. control: a
  *  button or a link, which keeps its own Enter and Space. open: anywhere else. */
@@ -40,6 +40,7 @@ const BY_KEY: Record<string, FleetKey> = {
   c: 'console',
   t: 'score',
   m: 'menu',
+  p: 'peek',
   // The keyboard's own key for a menu, where it has one.
   ContextMenu: 'menu',
   ';': 'command',
@@ -48,7 +49,7 @@ const BY_KEY: Record<string, FleetKey> = {
 
 // ⌥ on a Mac changes the character a key types (⌥N is a dead tilde), so with Alt held the
 // physical key also names it.
-const BY_CODE: Record<string, FleetKey> = { KeyQ: 'back', KeyN: 'next', KeyR: 'reply', KeyH: 'orbit', KeyC: 'console', KeyT: 'score', KeyM: 'menu', Semicolon: 'command' }
+const BY_CODE: Record<string, FleetKey> = { KeyQ: 'back', KeyN: 'next', KeyR: 'reply', KeyH: 'orbit', KeyC: 'console', KeyT: 'score', KeyM: 'menu', KeyP: 'peek', Semicolon: 'command' }
 
 /** The fleet key a press is, where it landed, or null when the press is not the frame's.
  *  Ctrl and ⌘ chords are never the frame's (the app's own chords are `src/actions/chords.ts`,
@@ -105,6 +106,31 @@ export function step<T extends { id: string }>(list: readonly T[], id: string | 
   return list[Math.max(0, Math.min(list.length - 1, to))]
 }
 
+/** What `P` looks at over the stage: the session in focus when it is another one (a roster
+ *  entry, a family chip), else the next of the staged session's family. Null: nothing to look at. */
+export function peekOf(world: World, route: Route, focused: string | null): string | null {
+  const here = route.session
+  const there = sessionOf(world, focused)
+  if (there && there.id !== here) return there.id
+  return peekStep(world, route, 1)
+}
+
+/** The family of the session on stage without it, as a peek walks it: `by` from the one looked
+ *  at now (from none, the first after the staged one), wrapping. */
+export function peekStep(world: World, route: Route, by: 1 | -1): string | null {
+  const family = familyOf(world, route.session)
+  const at = family.findIndex((s) => s.id === (route.peek ?? route.session))
+  const others = family.filter((s) => s.id !== route.session)
+  if (!others.length) return null
+  if (at < 0) return (by > 0 ? others[0] : others[others.length - 1]).id
+  // Around the whole family from where the peek stands, past the session on stage.
+  for (let i = 1; i <= family.length; i++) {
+    const next = family[(((at + by * i) % family.length) + family.length) % family.length]
+    if (next.id !== route.session) return next.id
+  }
+  return null
+}
+
 /** How long after one Q the next still walks further back, instead of returning. */
 export const WALK_MS = 1500
 
@@ -155,6 +181,9 @@ export interface Fleet {
   /** Opens the menu of what is in focus or selected (`project`: of its project), where it is
    *  drawn. False: there was nothing to open it on, so the key was not spent. */
   openMenu?(of: 'session' | 'project'): boolean
+  /** The session drawn where the focus is (a roster entry, a family chip), if any: what `P`
+   *  looks at. */
+  focused?(): string | null
   back(recent: string[], current: string | null, now: number, has: (id: string) => boolean): string | null
 }
 
@@ -174,6 +203,8 @@ export function press(e: Press, where: Where, fleet: Fleet): boolean {
   const route = fleet.route()
   const select = (s: { id: string } | null) => s && s.id !== route.session && fleet.go({ session: s.id, pending: null })
   const has = (id: string) => fleet.has?.(id) ?? !!sessionOf(world, id)
+  // A peek stands over Console's stage, and only there.
+  const peeking = route.view === 'console' ? route.peek : null
 
   switch (hit.key) {
     case 'up':
@@ -182,6 +213,12 @@ export function press(e: Press, where: Where, fleet: Fleet): boolean {
       return true
     case 'left':
     case 'right':
+      // With a peek open, the arrows walk the peek through the family; the stage stays.
+      if (peeking) {
+        const next = peekStep(world, route, hit.key === 'right' ? 1 : -1)
+        if (next && next !== route.peek) fleet.go({ peek: next })
+        return true
+      }
       select(step(familyOf(world, route.session), route.session, hit.key === 'right' ? 1 : -1, true))
       return true
     case 'back': {
@@ -210,6 +247,18 @@ export function press(e: Press, where: Where, fleet: Fleet): boolean {
     case 'sheet':
       fleet.sheet.set(true)
       return true
+    case 'peek': {
+      // Again, it closes. Only Console has a stage to look over.
+      if (peeking) {
+        fleet.go({ peek: null })
+        return true
+      }
+      if (route.view !== 'console') return false
+      const id = peekOf(world, route, fleet.focused?.() ?? null)
+      if (!id) return false
+      fleet.go({ peek: id })
+      return true
+    }
     case 'menu':
     case 'project':
       return fleet.openMenu?.(hit.key === 'project' ? 'project' : 'session') ?? false
@@ -220,6 +269,11 @@ export function press(e: Press, where: Where, fleet: Fleet): boolean {
         fleet.go({ view: 'console', pending: null, panel: null })
         return true
       }
+      // With a peek open, Enter puts the session looked at on stage ("go to").
+      if (peeking) {
+        fleet.go({ session: peeking, peek: null, pending: null })
+        return true
+      }
       // The first Enter puts the caret in the terminal; with it there already (Alt+Enter, from
       // inside), or with nothing on stage to type into, Enter gives the stage the room, and back.
       if (fleet.focusTerminal() !== 'focused') fleet.go({ wide: !route.wide })
@@ -228,6 +282,7 @@ export function press(e: Press, where: Where, fleet: Fleet): boolean {
     case 'escape': {
       if (where === 'field') fleet.leaveField()
       else if (route.command) fleet.escapeCommand()
+      else if (peeking) fleet.go({ peek: null })
       else if (route.pending) fleet.go({ pending: null })
       else if (route.panel) fleet.go({ panel: null })
       else if (route.wide) fleet.go({ wide: false })

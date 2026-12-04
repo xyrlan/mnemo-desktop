@@ -436,3 +436,84 @@ describe('the menu’s keys', () => {
     expect(KEYS.find((k) => k.keys.includes('M'))?.does).toContain('menu')
   })
 })
+
+describe('a peek over the stage', () => {
+  const parent = order.find((s) => childrenOf(world, s).length > 2)!
+  const kids = childrenOf(world, parent)
+  const onStage = { view: 'console' as const, session: parent.id }
+
+  test('P is the peek: bare outside a terminal, with Alt inside one', () => {
+    expect(named(key('p'), 'open')).toBe('peek')
+    expect(named(key('p'), 'terminal')).toBeNull()
+    expect(named(key('p'), 'field')).toBeNull()
+    expect(named(alt('p', 'KeyP'), 'terminal')).toBe('peek')
+    expect(named(alt('π', 'KeyP'), 'terminal')).toBe('peek')
+    expect(named(key('P', { shiftKey: true }), 'open')).toBeNull()
+  })
+
+  test('P looks at the next of the family on stage, and leaves the stage, the card and the panel as they were', () => {
+    const { state, hit } = fleetOn({ ...onStage, panel: 'memory', wide: true })
+    expect(hit('p')).toBe(true)
+    expect(state.route).toMatchObject({ session: parent.id, peek: kids[0].id, panel: 'memory', wide: true, view: 'console' })
+  })
+
+  test('P looks at the session in focus when it is another one', () => {
+    const { state, fleet } = fleetOn(onStage)
+    fleet.focused = () => kids[2].id
+    press(key('p'), 'open', fleet)
+    expect(state.route).toMatchObject({ session: parent.id, peek: kids[2].id })
+  })
+
+  test('with the session on stage in focus, P looks at the next of its family', () => {
+    const { state, fleet } = fleetOn({ view: 'console', session: kids[1].id })
+    fleet.focused = () => kids[1].id
+    press(key('p'), 'open', fleet)
+    expect(state.route).toMatchObject({ session: kids[1].id, peek: kids[2].id })
+  })
+
+  test('P again, or Esc, closes it; Esc before the card, the panel and the room', () => {
+    const again = fleetOn({ ...onStage, peek: kids[0].id })
+    expect(again.hit('p')).toBe(true)
+    expect(again.state.route).toMatchObject({ session: parent.id, peek: null })
+
+    const { state, hit } = fleetOn({ ...onStage, peek: kids[0].id, pending: 'p1', panel: 'memory', wide: true })
+    expect(hit('Escape')).toBe(true)
+    expect(state.route).toMatchObject({ session: parent.id, peek: null, pending: 'p1', panel: 'memory', wide: true })
+  })
+
+  test('the arrows walk the peek through the family, past the session on stage, and the stage stays', () => {
+    const { state, hit } = fleetOn({ ...onStage, peek: kids[0].id })
+    const seen: (string | null)[] = []
+    for (let i = 0; i < kids.length; i++) {
+      hit('ArrowRight')
+      seen.push(state.route.peek)
+    }
+    expect(seen).toEqual([...kids.slice(1).map((s) => s.id), kids[0].id])
+    hit('ArrowLeft')
+    expect(state.route.peek).toBe(kids.at(-1)!.id)
+    expect(state.route.session).toBe(parent.id)
+  })
+
+  test('Enter puts the session looked at on stage, and closes the peek', () => {
+    const { state, hit } = fleetOn({ ...onStage, peek: kids[1].id, pending: 'p1' })
+    expect(hit('Enter')).toBe(true)
+    expect(state.route).toMatchObject({ session: kids[1].id, peek: null, pending: null, view: 'console' })
+  })
+
+  test('off Console there is no stage to look over: P is not spent, and a peek left open takes no key', () => {
+    const { state, hit } = fleetOn({ view: 'orbit', session: parent.id })
+    expect(hit('p')).toBe(false)
+    expect(state.route.peek).toBeNull()
+    const left = fleetOn({ view: 'score', session: parent.id, peek: kids[0].id })
+    expect(left.hit('Escape')).toBe(false)
+    left.hit('ArrowRight')
+    expect(left.state.route).toMatchObject({ peek: kids[0].id })
+  })
+
+  test('a session with no family has nothing to look at', () => {
+    const alone = order.find((s) => familyOf(world, s.id).length === 1)!
+    const { state, hit } = fleetOn({ view: 'console', session: alone.id })
+    expect(hit('p')).toBe(false)
+    expect(state.route.peek).toBeNull()
+  })
+})

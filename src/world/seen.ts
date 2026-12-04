@@ -26,14 +26,17 @@ export interface Look {
   /** The session on Console's stage (an id or a short id), or null when Console is not the view
    *  or its stage is empty. */
   staged: string | null
+  /** The session peeked at over Console's stage (`route.peek`), or null when there is no peek. */
+  peeked?: string | null
 }
 
 export const NOBODY: Look = { focused: false, staged: null }
 
-/** Whether the maintainer is looking at `s`: the window has focus and `s` is on Console's stage.
- *  The one place that says what looking is: another way to look (a peek) is added here. */
+/** Whether the maintainer is looking at `s`: the window has focus and `s` is on Console's stage,
+ *  or peeked at over it (as herdr-app counts a peek). The one place that says what looking is. */
 export function looking(world: World, s: Session, look: Look): boolean {
-  return look.focused && look.staged !== null && sessionOf(world, look.staged)?.id === s.id
+  const names = (id: string | null | undefined) => !!id && sessionOf(world, id)?.id === s.id
+  return look.focused && (names(look.staged) || names(look.peeked))
 }
 
 /** A session's turn is over and it waits on nobody: where the mark shows. */

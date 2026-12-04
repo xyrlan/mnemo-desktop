@@ -208,3 +208,14 @@
 .mn .stage-head[data-stage-terminal] .stage-fact[data-fact='what'] { white-space: normal; color: var(--ink-3); border: 0; padding-left: 0; }
 .mn .stage-hint[aria-pressed='true'] { color: var(--ink); }
 .mn .stage-hint[data-stage-end='asked'] { color: var(--stalled); }
+
+/* ── a peek: a session looked at over the stage (peek.tsx) ──
+   It covers the stage and leaves it be: the staged terminal under it keeps its box, and so its
+   size and its attachment. */
+.mn .stage.peek { position: absolute; inset: 4% 3%; z-index: 4; height: auto; display: flex; flex-direction: column; padding: 0 1.1em; background: #030303; border: 1px solid var(--line-2); border-top: 2px solid var(--state, var(--ink-3)); border-radius: 0.5em; box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.55), 0 0 60px -18px rgb(255 255 255 / 0.3); animation: stage-rise var(--fast) var(--ease); }
+.mn .peek-head { display: flex; align-items: center; gap: 0.9em; height: 2.6em; flex: none; min-width: 0; white-space: nowrap; font-size: var(--stage-s); }
+.mn .peek-title { flex: 0 1 auto; max-width: 55%; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 600; }
+.mn .peek-of { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); }
+.mn .peek-short { flex: none; color: var(--ink-4); font-size: var(--stage-xs); }
+.mn .peek-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 1.1em; flex: none; }
+.mn .stage.peek .stage-term { margin: 0.6em 0 0.9em; }

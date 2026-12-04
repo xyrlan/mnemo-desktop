@@ -10,7 +10,7 @@ import type { Hosted } from './hosting'
 export interface Runtime {
   canHost(session: Session): boolean
   /** `LiveTerminal`'s body. */
-  Terminal: ComponentType<{ sessionId: string; active: boolean }>
+  Terminal: ComponentType<{ sessionId: string; active: boolean; place?: 'stage' | 'peek' }>
   /** Every terminal the app holds: sessions, shells, commands. */
   hosted(): Hosted[]
   /** Hears what `canHost` and `hosted` answer change. */
