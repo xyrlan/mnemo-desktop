@@ -9,6 +9,9 @@
   width: min(44em, 92vw);
   display: grid;
   grid-template-rows: auto 1fr;
+  /* The panel's width holds its content: what is wider scrolls inside it (in Console it can be
+     narrower than it asks, src/frame/frame.css, "an open panel"). */
+  grid-template-columns: minmax(0, 1fr);
   background: rgb(0 0 0 / 0.86);
   backdrop-filter: blur(14px);
   border-left: 1px solid var(--line-2);

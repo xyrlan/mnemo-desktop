@@ -103,7 +103,10 @@ else.
   contract, message, merge the green ones, land, stop.
 - **Panels** replace the windows: Projects, Missions, Memory (the vault), Learned, Setup,
   Accounts, Settings, Changes. A panel takes a side of the screen and never covers the
-  terminal on stage; Esc closes it.
+  terminal on stage; Esc closes it. In Console it is a column of the layout: it takes the
+  instruments' room, then the stage's down to a terminal of 64 columns, and below that it
+  narrows (to 22em); the terminal is sized once as it opens and once as it closes. In Orbit
+  and Score, which hold no terminal, it lies over the view.
 
 ### Keys
 

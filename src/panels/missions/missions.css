@@ -28,7 +28,7 @@
 
 /* The flags the next dispatch carries: four rows, one choice in each. */
 .mn .mn-missions-flags { display: grid; gap: 0.15em; padding: 0.7em 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.mn .mn-missions-flag { display: flex; align-items: center; gap: 0.15em; min-width: 0; }
+.mn .mn-missions-flag { display: flex; flex-wrap: wrap; align-items: center; gap: 0.15em; min-width: 0; }
 .mn .mn-missions-flagname { display: inline-flex; align-items: center; gap: 0.6em; width: 8.5em; flex: none; }
 .mn .mn-missions-opt { height: 1.9em; padding: 0 0.7em; border-bottom: 1px solid transparent; color: var(--ink-3); font: 500 0.85em/1.9 var(--display); letter-spacing: 0.04em; }
 .mn .mn-missions-opt:hover { color: var(--ink); }

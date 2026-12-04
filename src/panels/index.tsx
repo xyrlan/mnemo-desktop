@@ -1,6 +1,8 @@
 // Panels: what the ship's windows become (docs/superpowers/specs/2026-11-10-recreation-design.md,
-// "The frame"). A panel takes the right side of the screen, never covers the stage's terminal
-// column entirely, and closes with Esc. `route.panel` names the open one, so a panel has a URL.
+// "The frame"). A panel takes the right side of the screen and closes with Esc. `route.panel`
+// names the open one, so a panel has a URL. In Console it is a column of the layout and never
+// covers the stage's terminal (src/frame/frame.css, "an open panel"); in Orbit and Score it lies
+// over the view, which holds no terminal.
 //
 // Each panel lives in its own folder and registers itself on import:
 //
@@ -17,6 +19,12 @@ export { panels, registerPanel, type PanelSpec } from './registry'
 
 export const openPanel = (id: PanelId): void => go({ panel: id, command: false })
 export const closePanel = (): void => go({ panel: null })
+
+/** The size of the open panel, or null with none open: the frame makes room for it. */
+export const usePanelSize = (): 'side' | 'wide' | null => useRoute((r) => {
+  const spec = panelOf(r.panel)
+  return spec ? (spec.size ?? 'side') : null
+})
 
 // Every folder beside this file is a panel; importing it registers it.
 import.meta.glob('./*/index.tsx', { eager: true })

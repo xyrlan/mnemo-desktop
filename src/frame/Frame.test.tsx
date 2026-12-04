@@ -171,6 +171,36 @@ describe('the room each view gets', () => {
     expect(at('instruments')).not.toBeNull()
   })
 
+  test('an open panel in Console is a column of its own: it takes the instruments’ room, and gives it back', async () => {
+    const side = panels().find((p) => (p.size ?? 'side') === 'side')!
+    const wide = panels().find((p) => p.size === 'wide')!
+    await draw()
+    const console_ = () => host.querySelector<HTMLElement>('.frame-console')!
+    expect(console_().dataset.panel).toBeUndefined()
+    expect(frame().dataset.panel).toBeUndefined()
+
+    await act(async () => go({ panel: side.id }))
+    // The frame and Console's grid both know the size, which frame.css gives its room by.
+    expect([frame().dataset.panel, console_().dataset.panel]).toEqual(['side', 'side'])
+    expect(at('instruments')).toBeNull()
+    expect([...host.querySelectorAll<HTMLElement>('.frame-col')].map((c) => c.dataset.col)).toEqual(['roster', 'stage'])
+    expect(host.querySelector(`.mn-panel[data-panel="${side.id}"]`)).not.toBeNull()
+
+    await act(async () => go({ panel: wide.id }))
+    expect([frame().dataset.panel, console_().dataset.panel]).toEqual(['wide', 'wide'])
+
+    await act(async () => go({ panel: null }))
+    expect([frame().dataset.panel, console_().dataset.panel]).toEqual([undefined, undefined])
+    expect(at('instruments')?.dataset.session).toBe(order[0].id)
+  })
+
+  test('in Orbit and Score the frame still says a panel is open, and they keep their whole room', async () => {
+    await draw({ view: 'orbit', panel: panels()[0].id })
+    expect(frame().dataset.panel).toBe(panels()[0].size ?? 'side')
+    expect(host.querySelector('.frame-console')).toBeNull()
+    expect(at('orbit')).not.toBeNull()
+  })
+
   test('Console is never without a session on stage: with none chosen, the first in roster order', async () => {
     await draw({ session: null })
     expect(route().session).toBe(order[0].id)
