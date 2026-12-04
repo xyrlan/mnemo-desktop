@@ -1,13 +1,14 @@
 //! The app's side of `ptyd.sock` (`wire.rs`): one connection to the daemon, starting the daemon
 //! when none answers, and replacing one of another version. A reader thread hands each
 //! terminal's output to its sink in the order the daemon sent it; a request waits for its reply.
+//! The socket is `ipc.rs`'s: a Unix socket on macOS and Linux, a named pipe on Windows.
 
 use super::wire::{frame, read_frame, Event, Message, Op, PaneId, Request, VERSION};
 use super::Sink;
+use crate::ipc::Stream;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::thread;
@@ -38,7 +39,7 @@ struct Book {
 }
 
 pub struct Conn {
-    out: Mutex<UnixStream>,
+    out: Mutex<Stream>,
     book: Arc<Mutex<Book>>,
 }
 
@@ -53,7 +54,7 @@ pub enum Refused {
 impl Conn {
     /// Connects and greets. A daemon of another version is handed back, to be shut down.
     pub fn open(socket: &Path) -> Result<Conn, Refused> {
-        let stream = UnixStream::connect(socket).map_err(|e| Refused::Absent(format!("{}: {e}", socket.display())))?;
+        let stream = Stream::connect(socket).map_err(|e| Refused::Absent(format!("{}: {e}", socket.display())))?;
         let _ = stream.set_write_timeout(Some(ANSWER));
         let input = stream.try_clone().map_err(|e| Refused::Absent(e.to_string()))?;
         let conn = Conn { out: Mutex::new(stream), book: Default::default() };
@@ -146,13 +147,13 @@ impl Drop for Conn {
     fn drop(&mut self) {
         let sinks = std::mem::take(&mut lock(&self.book).sinks);
         drop(sinks);
-        let _ = lock(&self.out).shutdown(std::net::Shutdown::Both);
+        let _ = lock(&self.out).shutdown();
     }
 }
 
 /// Routes every frame the daemon sends until it closes; then every waiting request fails and
 /// every terminal ends (the daemon took them with it).
-fn read_all(stream: UnixStream, book: Arc<Mutex<Book>>) {
+fn read_all(stream: Stream, book: Arc<Mutex<Book>>) {
     let mut input = BufReader::new(stream);
     while let Ok(Some((head, payload))) = read_frame(&mut input) {
         let Ok(msg) = serde_json::from_slice::<Message>(&head) else {
@@ -240,7 +241,7 @@ impl Remote {
                 log::warn!("pty daemon speaks version {v}, not {VERSION}: replacing it");
                 let _ = old.tell(Op::Shutdown, &[]);
                 let deadline = Instant::now() + START;
-                while UnixStream::connect(&self.socket).is_ok() && Instant::now() < deadline {
+                while Stream::connect(&self.socket).is_ok() && Instant::now() < deadline {
                     thread::sleep(Duration::from_millis(20));
                 }
             }
@@ -261,6 +262,7 @@ impl Remote {
 
 /// Starts the daemon, detached: it leaves the app's session itself, and outlives the app.
 /// What it logs goes to `ptyd.log` beside its socket.
+#[cfg(unix)]
 fn start(bin: &Path, socket: &Path) -> Result<(), String> {
     use std::process::Stdio;
     let log = std::fs::File::create(socket.with_file_name("ptyd.log")).map_or_else(|_| Stdio::null(), Stdio::from);
@@ -275,4 +277,20 @@ fn start(bin: &Path, socket: &Path) -> Result<(), String> {
     // Reaped if it ends while the app runs, rather than left a zombie.
     let _ = thread::Builder::new().name("ptyd-reaper".into()).spawn(move || child.wait());
     Ok(())
+}
+
+/// On Windows the daemon runs from a copy of itself in the app dir (`stage.rs`), never from the
+/// folder the app was installed in, which an update writes over and an uninstall empties. It is
+/// told which app it is for (`--app`), so that it ends with an app that was uninstalled, and it
+/// opens `ptyd.log` itself: it is started with no handle of the app's.
+#[cfg(windows)]
+fn start(bin: &Path, socket: &Path) -> Result<(), String> {
+    let dir = socket.parent().ok_or_else(|| format!("{} is in no folder", socket.display()))?;
+    let exe = super::stage::stage(bin, &dir.join(super::stage::STAGES)).map_err(|e| format!("stage {}: {e}", bin.display()))?;
+    let app = std::env::current_exe().map_err(|e| e.to_string())?;
+    let args = [std::ffi::OsStr::new("--socket"), socket.as_os_str(), std::ffi::OsStr::new("--app"), app.as_os_str()];
+    // A process holds the folder it runs in: the system's is one nothing removes, where the
+    // app's own (the install folder, from the Start menu) is removed by an uninstall.
+    let cwd = std::env::var_os("SystemRoot").map(PathBuf::from).filter(|d| d.is_dir()).unwrap_or_else(|| dir.to_path_buf());
+    super::stage::detached(&exe, &args, &cwd).map(drop).map_err(|e| format!("start {}: {e}", exe.display()))
 }
