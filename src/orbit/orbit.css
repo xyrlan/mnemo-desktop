@@ -71,6 +71,11 @@
 .mn .orbit-g-core { fill: var(--state); }
 .mn .orbit-g-x { fill: none; stroke: var(--state); stroke-linecap: round; }
 .mn .orbit-g-hollow { fill: #000; stroke: var(--state); stroke-width: 1.6; }
+/* A turn nobody has seen: a bright dot on the shape's shoulder, and a turn that is yours drawn
+   in full ink instead of the muted one it has once read. */
+.mn .orbit-g-unseen { fill: var(--ink); stroke: #000; stroke-width: 0.8; }
+.mn [data-unseen][data-state='idle'] { --state: var(--ink); }
+.mn .orbit-unseen { font-weight: 600; color: var(--ink); }
 .mn .orbit-g-ghost { fill: #000; stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 1.5 3.2; }
 .mn .orbit-g-dot { fill: var(--ink-3); }
 .mn .orbit-g-track { fill: none; stroke: var(--line-2); stroke-width: 1; }

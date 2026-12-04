@@ -46,7 +46,7 @@ export function Finder({ world, text, hits, hit, onText, onHit, onOpen, onClose 
           const root = rootOf(world, s)
           return (
             <li key={s.id} data-hit={s.id} data-on={i === hit || undefined} data-state={s.state} onClick={() => onOpen(s)} onMouseEnter={() => onHit(i)}>
-              <StateMark state={s.state} />
+              <StateMark state={s.state} unseen={s.unseen} />
               <span className="orbit-f-title">{s.title}</span>
               <span className="orbit-f-meta">
                 {s.project ?? ''}

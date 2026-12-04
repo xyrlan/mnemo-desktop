@@ -235,7 +235,7 @@ export function Roster() {
                 {b.kids.map((c) => (
                   <Fragment key={c.id}>
                     <button type="button" className="roster-kid" data-session={c.id} {...drawsSession(c.id)} data-state={c.state} data-sel={here === c || undefined} aria-current={here === c || undefined} onClick={() => openOnStage(c.id)}>
-                      <StateMark state={c.state} className="roster-kid-gl" />
+                      <StateMark state={c.state} unseen={c.unseen} className="roster-kid-gl" />
                       <span className="roster-kid-title">{c.title}</span>
                       <span className="roster-kid-st">{wordOf(c)}</span>
                       <span className="roster-kid-ctx">
@@ -328,7 +328,7 @@ function State({ session, className }: { session: Session; className?: string })
   const word = wordOf(session)
   return (
     <span className={className} data-state={session.state}>
-      <StateMark state={session.state} />
+      <StateMark state={session.state} unseen={session.unseen} />
       {/* the mark already says the state's own word to a screen reader */}
       <span className="roster-word" aria-hidden={word === WORD[session.state] || undefined}>
         {word}

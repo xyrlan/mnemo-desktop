@@ -2,7 +2,7 @@
 // above this folder asks the core about a session.
 
 import { create } from 'zustand'
-import { STATE_ORDER, type Pending, type Session, type World } from './types'
+import { ATTENTION_ORDER, attentionOf, type Pending, type Session, type World } from './types'
 
 export const EMPTY: World = {
   source: 'live',
@@ -68,9 +68,11 @@ export function sessionOf(world: World, id: string | null | undefined): Session 
   return map.get(id)
 }
 
-const rank = (s: Session) => STATE_ORDER.indexOf(s.state)
+/** Where a session stands in `ATTENTION_ORDER`: a turn not seen yet comes before working. */
+const rank = (s: Session) => ATTENTION_ORDER.indexOf(attentionOf(s))
 
-/** A family's most urgent state: a parent rises with its most urgent child. */
+/** A family's most urgent place in `ATTENTION_ORDER`: a parent rises with its most urgent
+ *  child. */
 export function urgency(world: World, s: Session): number {
   let best = rank(s)
   for (const id of s.children) {

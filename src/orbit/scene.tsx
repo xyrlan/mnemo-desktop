@@ -3,7 +3,7 @@
 // SVG is static line art.
 
 import { memo, type CSSProperties } from 'react'
-import { Figure } from '../ds'
+import { Figure, UNSEEN_SAID } from '../ds'
 import { drawsProject, drawsSession } from '../menu'
 import { GLYPH, WORD, age, tokens } from '../world/format'
 import { sessionOf } from '../world/store'
@@ -15,8 +15,22 @@ const n = (v: number) => v.toFixed(2)
 const vars = (o: Record<string, string | number>) => o as CSSProperties
 
 /** A state is a shape first: ◆ needs you, ● working, ▲ ready, ✕ stalled, ○ your turn, a
- *  dotted ghost for ended. */
-export function Glyph({ state, r }: { state: SessionState; r: number }) {
+ *  dotted ghost for ended. `unseen`: its turn ended while nobody looked, a bright dot on the
+ *  shape's shoulder, as `StateMark` draws it. */
+export function Glyph({ state, r, unseen = false }: { state: SessionState; r: number; unseen?: boolean }) {
+  if (!unseen) return <Shape state={state} r={r} />
+  return (
+    <>
+      <Shape state={state} r={r} />
+      <circle className="orbit-g-unseen" cx={n(r * 0.95)} cy={n(-r * 0.95)} r={n(Math.max(1.6, r * 0.34))} />
+    </>
+  )
+}
+
+/** What the maintainer is told of a state, with the mark when its turn is not seen yet. */
+export const stateSaid = (s: Session): string => (s.unseen ? `${WORD[s.state]}, ${UNSEEN_SAID}` : WORD[s.state])
+
+function Shape({ state, r }: { state: SessionState; r: number }) {
   switch (state) {
     case 'need':
       return <path className="orbit-g-core" d={`M0 ${n(-r * 1.2)}L${n(r * 1.2)} 0L0 ${n(r * 1.2)}L${n(-r * 1.2)} 0Z`} />
@@ -105,8 +119,9 @@ function Moons({ world, p, asked, onMoon }: { world: World; p: Placed; asked: st
                         data-moon={s.id}
                         {...drawsSession(s.id)}
                         data-state={s.state}
+                        data-unseen={s.unseen || undefined}
                         data-asked={asked === s.id || undefined}
-                        title={`${s.title} · ${WORD[s.state]}`}
+                        title={`${s.title} · ${stateSaid(s)}`}
                         onClick={(e) => {
                           e.stopPropagation()
                           onMoon(s)
@@ -114,7 +129,7 @@ function Moons({ world, p, asked, onMoon }: { world: World; p: Placed; asked: st
                       >
                         {(s.state === 'need' || s.state === 'stalled' || s.state === 'ready') && <i className="orbit-m-ping" />}
                         <svg width={sz} height={sz} viewBox={`${-sz / 2} ${-sz / 2} ${sz} ${sz}`} aria-hidden="true">
-                          <Glyph state={s.state} r={mr} />
+                          <Glyph state={s.state} r={mr} unseen={s.unseen} />
                         </svg>
                       </span>
                     </span>
@@ -155,13 +170,14 @@ export const BodyMark = memo(function BodyMark({ world, g, p, cursor, asked, mat
       data-body={s.id}
       {...drawsSession(s.id)}
       data-state={s.state}
+      data-unseen={s.unseen || undefined}
       data-band={p.body.band}
       data-cursor={cursor || undefined}
       data-asked={asked ? 'true' : undefined}
       data-match={matched || undefined}
       data-asset="session-body"
       role="button"
-      aria-label={`${s.title}, ${WORD[s.state]}, ${p.body.project}`}
+      aria-label={`${s.title}, ${stateSaid(s)}, ${p.body.project}`}
       style={vars({ transform: `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px)`, '--k': g.k.toFixed(3) })}
       onClick={(e) => {
         e.stopPropagation()
@@ -179,7 +195,7 @@ export const BodyMark = memo(function BodyMark({ world, g, p, cursor, asked, mat
         <svg className="orbit-b-g" width={sz} height={sz} viewBox={`${-sz / 2} ${-sz / 2} ${sz} ${sz}`} aria-hidden="true">
           {s.state !== 'ended' && <circle className="orbit-g-track" r={n(R)} />}
           {s.state !== 'ended' && ctx != null && <circle className="orbit-g-ctx" data-full={ctx >= 80 || undefined} r={n(R)} strokeDasharray={`${((around * Math.min(ctx, 100)) / 100).toFixed(1)} ${around.toFixed(1)}`} transform="rotate(-90)" />}
-          <Glyph state={s.state} r={r} />
+          <Glyph state={s.state} r={r} unseen={s.unseen} />
         </svg>
         {s.state === 'working' && (
           <span className="orbit-b-spark">
@@ -239,8 +255,9 @@ export const LabelText = memo(function LabelText({ world, body, roomy, cursor, m
         <div className="orbit-lab-title">{s.title}</div>
       </div>
       <div className="orbit-lab-meta">
-        <span className="orbit-st" data-state={s.state}>
+        <span className="orbit-st" data-state={s.state} data-unseen={s.unseen || undefined}>
           {GLYPH[s.state]} {WORD[s.state]}
+          {s.unseen && <b className="orbit-unseen"> · {UNSEEN_SAID}</b>}
         </span>
         <i>·</i>
         <span className="orbit-pj">{body.project}</span>

@@ -5,12 +5,11 @@
 import { useMemo } from 'react'
 import { Label } from '../ds'
 import { drawsSession } from '../menu'
-import { WORD } from '../world/format'
 import { go, openOnStage } from '../world/route'
 import { sessionOf, useWorld } from '../world/store'
 import { geom, stageOf } from './layout'
 import { BANDS, buildScene } from './model'
-import { Glyph } from './scene'
+import { Glyph, stateSaid } from './scene'
 import { keptOrder } from './state'
 
 /** The scene the map is a picture of: the maintainer's window at the frame's middle size. */
@@ -58,6 +57,7 @@ export function OrbitMap({ focus }: { focus: string | null }) {
               data-map-body={s.id}
               {...drawsSession(s.id)}
               data-state={s.state}
+              data-unseen={s.unseen || undefined}
               data-lit={isLit || undefined}
               transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
               onClick={(e) => {
@@ -65,10 +65,10 @@ export function OrbitMap({ focus }: { focus: string | null }) {
                 openOnStage(s.id)
               }}
             >
-              <title>{`${s.title} · ${WORD[s.state]}`}</title>
+              <title>{`${s.title} · ${stateSaid(s)}`}</title>
               <circle className="orbit-map-hit" r={Math.max(reach, 34)} />
               {isLit && <circle className="orbit-map-halo" r={reach + 14} />}
-              <Glyph state={s.state} r={r} />
+              <Glyph state={s.state} r={r} unseen={s.unseen} />
               {p.shape.rings.flatMap((ring) =>
                 ring.moons.map((m) => {
                   const kid = sessionOf(world, m.id)
@@ -78,7 +78,7 @@ export function OrbitMap({ focus }: { focus: string | null }) {
                   return (
                     <g key={m.id} data-map-moon={kid.id} {...drawsSession(kid.id)} data-state={kid.state} data-lit={on?.id === kid.id || undefined} transform={`translate(${(Math.cos(a) * d).toFixed(1)} ${(Math.sin(a) * d * G.k).toFixed(1)})`}>
                       {on?.id === kid.id && <circle className="orbit-map-halo" r={17} />}
-                      <Glyph state={kid.state} r={kid.state === 'ended' ? 5 : 8} />
+                      <Glyph state={kid.state} r={kid.state === 'ended' ? 5 : 8} unseen={kid.unseen} />
                     </g>
                   )
                 }),

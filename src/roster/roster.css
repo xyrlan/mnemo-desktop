@@ -84,7 +84,7 @@
 .mn .roster-st .mn-state { font-size: var(--roster-xs); }
 .mn .roster-word { font: 600 var(--roster-xs) / 1 var(--display); letter-spacing: 0.14em; text-transform: uppercase; }
 .mn .roster-now { grid-area: now; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--ink-2); font-size: var(--roster-m); line-height: 1.45; }
-.mn .roster-ent[data-band='2']:not([data-on]) .roster-now { -webkit-line-clamp: 1; color: var(--ink-3); }
+.mn .roster-ent[data-band='3']:not([data-on]) .roster-now { -webkit-line-clamp: 1; color: var(--ink-3); }
 .mn .roster-k { margin-right: 0.6em; font: 600 0.85em / 1 var(--display); letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-3); }
 .mn .roster-now b, .mn .roster-kid-now b { font-weight: 700; font-size: 0.94em; }
 .mn .roster-target { color: var(--ink-3); }

@@ -109,6 +109,58 @@ describe('the bands', () => {
   })
 })
 
+describe('a turn nobody has seen', () => {
+  const titles = (blocks: Block[]) => entries(blocks).map((b) => b.root.title.split(' ').slice(0, 2).join(' '))
+
+  test('stands in its own band, above the sessions still working', () => {
+    const w = withSessions({ 'Dark theme contrast': { unseen: true } })
+    const heads = bands(plan(w))
+    expect(heads.map((b) => [b.label, b.count])).toEqual([
+      ['Waiting for you', 3],
+      ['Done', 1],
+      ['Working', 1],
+      ['Your turn', 4],
+    ])
+    const order = titles(plan(w))
+    expect(order.indexOf('Dark theme')).toBeLessThan(order.indexOf('Why is'))
+    expect(order.indexOf('Dark theme')).toBeGreaterThan(order.indexOf('Order status'))
+    expect(entryOf(plan(w), 'Dark theme contrast').band).toBe(1)
+    // seen, it is your turn again, below what works
+    expect(titles(plan(world)).indexOf('Dark theme')).toBeGreaterThan(titles(plan(world)).indexOf('Why is'))
+  })
+
+  test('among the sessions working comes first, newest first among several', () => {
+    const w = withSessions({ 'Dark theme contrast': { unseen: true, lastAt: world.at - 60_000 }, 'Flaky snapshot': { unseen: true, lastAt: world.at - 1_000 } })
+    const order = rosterOrder(w).filter((s) => s.role === 'parent').map((s) => s.state + (s.unseen ? ' unseen' : ''))
+    // the three families that wait for you, then the two unseen turns, then the one still working
+    expect(order.slice(0, 6)).toEqual(['working', 'need', 'idle', 'idle unseen', 'idle unseen', 'working'])
+    expect(order.slice(6).every((s) => s === 'idle')).toBe(true)
+    const done = entries(plan(w)).filter((b) => b.band === 1).map((b) => b.root.title)
+    expect(done).toEqual([expect.stringMatching(/^Flaky snapshot/), expect.stringMatching(/^Dark theme/)])
+  })
+
+  test('raises its family: a working parent with a child whose turn is unseen stands in Done', () => {
+    const w = withSessions({ 'Why is the bundle': { children: [titled(world, 'Release 2.4').id] }, 'Release 2.4': { parent: titled(world, 'Why is the bundle').id, role: 'child', state: 'idle', unseen: true } })
+    expect(entryOf(plan(w), 'Why is the bundle').band).toBe(1)
+  })
+
+  test('is never above what waits for you: a family with a merge waiting stays in the first band', () => {
+    // its child's pull request waits: the family waits for you, whatever its root's mark says
+    const w = withSessions({ 'Optimistic updates': { unseen: true } })
+    expect(entryOf(plan(w), 'Optimistic updates').band).toBe(0)
+    // the merge done, the child's turn is the unseen one, and it raises its parent to Done
+    const w2 = withSessions({ 'Empty state for the orders': { state: 'idle', unseen: true } })
+    expect(entryOf(plan(w2), 'Optimistic updates').band).toBe(1)
+  })
+
+  test('working again, it is drawn as working until that turn ends too', () => {
+    // the tracker keeps the mark only while the turn is over (src/world/seen.ts); a working
+    // session that says it is unseen is in no state the roster would raise
+    const w = withSessions({ 'Dark theme contrast': { unseen: true, state: 'working' } })
+    expect(entryOf(plan(w), 'Dark theme contrast').band).toBe(2)
+  })
+})
+
 describe('a family', () => {
   test('is on stage when the session on stage is its root or one of its children', () => {
     const child = titled(world, 'Webhook signature check')
@@ -279,6 +331,8 @@ describe('a state’s word', () => {
     expect(wordOf(s)).toBe('needs you')
     expect(wordOf({ ...s, abandoned: true })).toBe('gave up waiting')
     expect(wordOf({ ...s, state: 'idle', abandoned: true })).toBe('your turn')
+    expect(wordOf({ ...s, state: 'idle', unseen: true })).toBe('done')
+    expect(wordOf({ ...s, state: 'ready', unseen: true })).toBe('ready to merge')
     const merged = { number: 1, url: '', repo: '', state: 'merged' as const, draft: false, title: null, ci: null, mergeable: null }
     expect(wordOf({ ...s, state: 'ended', live: false, prs: [merged] })).toBe('merged')
     expect(wordOf({ ...s, state: 'ended', live: false, prs: [{ ...merged, state: 'closed' }] })).toBe('ended')
