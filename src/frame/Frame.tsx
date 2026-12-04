@@ -10,7 +10,7 @@ import './frame.css'
 import { CommandLine, escapeCommand, openCommand } from '../command'
 import { Starfield } from '../ds'
 import { Instruments } from '../instruments'
-import { Menu, menuByKey } from '../menu'
+import { Menu, drawnAt, menuByKey } from '../menu'
 import { OrbitView } from '../orbit'
 import { Panels } from '../panels'
 import { answerArmed, nextPending, replyArmed } from '../pending'
@@ -19,6 +19,7 @@ import { plainTerminals } from '../roster/terminals'
 import { startRuntime, useHosted } from '../runtime'
 import { ScoreView } from '../score'
 import { Stage, focusTerminal as focusStage } from '../stage'
+import { Peek } from '../stage/peek'
 import { go, routeStore, useRoute, type View } from '../world/route'
 import { startWorld } from '../world/start'
 import { presentSessions, rosterOrder, sessionOf, useWorld, worldSource, worldStore } from '../world/store'
@@ -61,6 +62,8 @@ function ConsoleLayout() {
       </div>
       <div className="frame-col" data-col="stage">
         <Stage />
+        {/* A session looked at over the stage; the stage keeps its own. */}
+        <Peek />
       </div>
       {instruments && session && (
         <div className="frame-col" data-col="instruments">
@@ -272,6 +275,10 @@ export function Frame() {
       escapeCommand,
       sheet: { isOpen: () => sheetStore.getState().open, set: (open) => sheetStore.setState({ open }) },
       openMenu: (of) => menuByKey(root.current, of, held.current),
+      focused: () => {
+        const at = drawnAt(document.activeElement)?.target
+        return at?.kind === 'session' ? at.id : null
+      },
       back: createBack(),
     }
     const on = (down: boolean) => (e: KeyboardEvent) => {

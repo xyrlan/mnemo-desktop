@@ -19,6 +19,7 @@ export const KEYS: readonly { keys: string[]; does: string }[] = [
   { keys: ['M'], does: "the selected session's menu (a right-click opens it too); with Shift, its project's" },
   { keys: ['H', 'C', 'T'], does: 'Orbit (home), Console, Score (time)' },
   { keys: ['Enter'], does: 'into the terminal on stage; again, give it the room' },
+  { keys: ['P'], does: 'peek over the stage, which keeps its session: the one in focus, else the next of its family (Alt+click a session too); ← → the family, Enter go to, Esc or P closes' },
   { keys: [';'], does: 'the command line' },
   { keys: ['Esc'], does: 'out of a card, a panel, the command line; never taken from a terminal' },
   { keys: ['?'], does: 'this sheet' },
@@ -45,6 +46,7 @@ export function KeyHints({ alt }: { alt: boolean }) {
       {hint(['1', '–', '9'], 'answer')}
       {hint(['Q'], 'last')}
       {hint(['M'], 'menu')}
+      {hint(['P'], 'peek')}
       {hint([';'], 'command')}
       {hint(['?'], 'keys')}
     </div>

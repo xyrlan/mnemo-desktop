@@ -101,6 +101,11 @@ export function createHosting(d: HostingDeps) {
   /** Tabs of the attaches opened for the stage, oldest first. */
   let attached: string[] = []
   let timer: unknown = null
+  /** The session looked at over the stage (`route.peek`), and whether its terminal was held at
+   *  the last look, and whether it went while it was looked at: then it is not held again. */
+  let peeked: string | null = null
+  let peekHeld = false
+  let peekDismissed = false
   /** A hold is being made: the host has the session before the tab says so, and a look in
    *  between would see a terminal with no tab. The look that follows sees both. */
   let showing = false
@@ -151,10 +156,11 @@ export function createHosting(d: HostingDeps) {
   /** Lets go of the oldest attaches off stage, beyond `KEEP_ATTACHED`. */
   function trim() {
     const open = new Set(tabs().map((t) => t.id))
-    const onStage = staged ? heldTab(staged)?.id : undefined
+    // Neither the staged terminal nor the one looked at over it is let go here.
+    const kept = new Set([staged, peeked].flatMap((id) => (id ? [heldTab(id)?.id] : [])))
     attached = attached.filter((id) => open.has(id))
     while (attached.length > KEEP_ATTACHED) {
-      const old = attached.find((id) => id !== onStage)
+      const old = attached.find((id) => !kept.has(id))
       if (old === undefined) break
       attached = attached.filter((id) => id !== old)
       void d.drawer.close(old)
@@ -244,8 +250,29 @@ export function createHosting(d: HostingDeps) {
       }
       held = heldTab(id) !== null
     }
+    peek(r.view === 'console' && r.peek !== id ? r.peek : null)
     settle()
     tell()
+  }
+
+  /** Holds the terminal of the session looked at over the stage, at once: it was asked for, so
+   *  there is no walk to wait out. It takes nothing from the stage: `settle` still shows the
+   *  staged tab, and `trim` keeps both. */
+  function peek(id: string | null) {
+    if (id !== peeked) {
+      peeked = id
+      peekHeld = false
+      peekDismissed = false
+    }
+    if (id === null) return
+    const now = heldTab(id) !== null
+    if (peekHeld && !now) peekDismissed = true
+    const s = session(id)
+    if (s && !now && !peekDismissed) {
+      const way = wayOf(s)
+      if (way.kind === 'pane' || way.kind === 'attach') show(s)
+    }
+    peekHeld = heldTab(id) !== null
   }
 
   return {
@@ -268,7 +295,7 @@ export function createHosting(d: HostingDeps) {
       }
       const s = session(id)
       if (!s) return { state: 'none' }
-      if (dismissed === s.id) return { state: 'detached' }
+      if (dismissed === s.id || (peekDismissed && peeked === s.id)) return { state: 'detached' }
       return wayOf(s).kind === 'attach' ? { state: 'waiting' } : { state: 'none' }
     },
 
@@ -285,6 +312,7 @@ export function createHosting(d: HostingDeps) {
       const s = session(id)
       if (!s) return heldTab(id) ? ok() : no(GONE)
       if (dismissed === s.id) dismissed = null
+      if (peeked === s.id) peekDismissed = false
       if (heldTab(s.id)) return ok()
       const way = wayOf(s)
       if (way.kind === 'none') return no(way.why)

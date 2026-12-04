@@ -237,3 +237,103 @@ describe('open and close', () => {
     expect(await b.hosting.close(b.session('Dark theme contrast').id)).toEqual({ ok: false, why: NOT_HERE })
   })
 })
+
+describe('a peek over the stage', () => {
+  /** Every child live, in the world and on its row: each can be attached to. */
+  function allLive() {
+    const children = b.state.world.sessions.filter((s) => s.role === 'child')
+    for (const c of children) patch(c.id, { live: true })
+    b.state.snapshot = { ...b.state.snapshot, repos: b.state.snapshot.repos.map((r) => ({ ...r, children: r.children.map((c) => ({ ...c, live: true })) })) }
+    return b.state.world.sessions.filter((s) => s.role === 'child')
+  }
+  const stagedTab = () => b.nexus().tabs.find((t) => t.id === b.nexus().activeTab)
+
+  test('holds the child looked at at once, and leaves the staged terminal on screen as it was', async () => {
+    const s = b.session('Order status history')
+    const pane = b.run(s)
+    b.go({ view: 'console', session: s.id })
+    const before = { tab: stagedTab(), view: b.hosting.view(s.id) }
+    const child = b.session('Tenant in every cache key')
+    b.go({ peek: child.id })
+    // Asked for: no walk to wait out.
+    expect(b.hosting.view(child.id)).toMatchObject({ state: 'held', tab: child.short })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(b.pty.log.some((l) => l.includes(`claude attach ${child.short}`))).toBe(true)
+    // The stage's terminal: the same tab, the same hold, still the one on screen, never killed.
+    expect(stagedTab()).toEqual(before.tab)
+    expect(b.hosting.view(s.id)).toEqual(before.view)
+    expect(onScreen()).toEqual([s.id])
+    expect(b.pty.log.filter((l) => l.startsWith('kill'))).toEqual([])
+    expect(b.ended).toEqual([])
+    b.go({ peek: null })
+    expect(onScreen()).toEqual([s.id])
+    expect(b.hosting.view(s.id)).toEqual({ state: 'held', tab: s.id, key: `pane:${pane}`, pty: pane, error: null })
+  })
+
+  test(`peeking at child after child never lets go of the staged attach, past ${KEEP_ATTACHED}`, async () => {
+    const children = allLive()
+    expect(children.length).toBeGreaterThan(KEEP_ATTACHED + 1)
+    const [staged, ...others] = children
+    b.go({ view: 'console', session: staged.id })
+    await settle()
+    expect(b.hosting.view(staged.id)).toMatchObject({ state: 'held' })
+    for (const c of others) {
+      b.go({ peek: c.id })
+      expect(b.hosting.view(c.id)).toMatchObject({ state: 'held' })
+      expect(b.hosting.view(staged.id)).toMatchObject({ state: 'held', tab: staged.short })
+      expect(onScreen()).toEqual([staged.id])
+    }
+    expect(b.hosting.hosted().length).toBe(KEEP_ATTACHED)
+  })
+
+  test('the child looked at is kept while it is looked at', async () => {
+    const children = allLive()
+    const [staged, peeked, ...walked] = children
+    b.go({ view: 'console', session: staged.id, peek: peeked.id })
+    await settle()
+    // The stage walks on: its attaches come and go, the one looked at stays.
+    for (const c of walked) {
+      b.go({ session: c.id })
+      await settle()
+    }
+    expect(b.hosting.view(peeked.id)).toMatchObject({ state: 'held', tab: peeked.short })
+  })
+
+  test('"go to" stages the terminal the peek held: nothing is attached again', () => {
+    const s = b.session('Order status history')
+    b.run(s)
+    const child = b.session('Tenant in every cache key')
+    b.go({ view: 'console', session: s.id, peek: child.id })
+    const attaches = spawns()
+    b.go({ session: child.id, peek: null })
+    expect(b.hosting.view(child.id)).toMatchObject({ state: 'held', tab: child.short })
+    expect(onScreen()).toEqual([child.id])
+    expect(spawns()).toBe(attaches)
+  })
+
+  test('a peek of the session on stage, or off Console, holds nothing', async () => {
+    const child = b.session('Tenant in every cache key')
+    b.go({ view: 'orbit', session: null, peek: child.id })
+    expect(spawns()).toBe(0)
+    b.go({ view: 'console', session: child.id, peek: child.id })
+    // Only the stage's own way: after the walk is waited out.
+    expect(b.hosting.view(child.id)).toEqual({ state: 'waiting' })
+    await settle()
+    expect(spawns()).toBe(1)
+  })
+
+  test('a terminal closed while it is looked at is not taken back until it is asked for', async () => {
+    const s = b.session('Order status history')
+    b.run(s)
+    const child = b.session('Tenant in every cache key')
+    b.go({ view: 'console', session: s.id, peek: child.id })
+    await b.drawer.close(child.short)
+    b.changed()
+    expect(b.hosting.view(child.id)).toEqual({ state: 'detached' })
+    expect(spawns()).toBe(1)
+    expect(await b.hosting.open(child.id)).toEqual({ ok: true })
+    expect(b.hosting.view(child.id)).toMatchObject({ state: 'held' })
+    expect(spawns()).toBe(2)
+    expect(onScreen()).toEqual([s.id])
+  })
+})

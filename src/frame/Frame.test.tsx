@@ -5,7 +5,7 @@ import { closeMenu, menuStore } from '../menu'
 import { actions } from '../world/actions'
 import { HOME, go, routeStore, type Route } from '../world/route'
 import { sampleWorld } from '../world/sample'
-import { pendingInOrder, rosterOrder, worldStore } from '../world/store'
+import { childrenOf, pendingInOrder, rosterOrder, worldStore } from '../world/store'
 import type { Session } from '../world/types'
 import { panels } from '../panels'
 import { LEAVE_MS } from './Boot'
@@ -66,6 +66,9 @@ vi.mock('../roster', async () => {
 vi.mock('../stage', () => ({
   // no way in of its own: the frame finds the terminal itself
   focusTerminal: undefined,
+  // what a peek draws of the stage's (`../stage/peek` is the real one)
+  NowLine: ({ session }: { session: Session }) => <p data-now={session.id} />,
+  TranscriptLine: () => null,
   Stage: () => (
     <section data-stage data-testid="stage">
       <div className="xterm">
@@ -89,7 +92,7 @@ vi.mock('../score', async () => {
     ),
   }
 })
-vi.mock('../runtime', () => ({ startRuntime: () => (seen.runtime++, () => {}), useHosted: () => seen.hosted }))
+vi.mock('../runtime', () => ({ startRuntime: () => (seen.runtime++, () => {}), useHosted: () => seen.hosted, useCanHost: () => false, LiveTerminal: () => null }))
 // What waits is the pending piece's: its count, and what a digit and `R` do. The order `N`
 // walks is the real one.
 vi.mock('../pending', async (original) => {
@@ -930,5 +933,60 @@ describe('the menu, in the frame', () => {
   test('the foot names the key', async () => {
     await draw()
     expect(host.querySelector('.frame-keys')?.textContent).toContain('M menu')
+  })
+})
+
+describe('a peek, in the frame', () => {
+  const parent = order.find((s) => childrenOf(sample, s).length > 2)!
+  const kids = childrenOf(sample, parent)
+  const peek = () => host.querySelector<HTMLElement>('[data-peek]')
+  const terminal = () => host.querySelector<HTMLTextAreaElement>('[data-testid="stage"] textarea')!
+
+  test('opens over the stage, which keeps its session, its terminal and the instruments', async () => {
+    await draw({ session: parent.id })
+    const stage = at('stage')
+    const typed = terminal()
+    expect(await key(document.body, 'p')).toBe(false)
+    expect(peek()?.dataset.peek).toBe(kids[0].id)
+    expect(peek()?.closest('[data-col="stage"]')).not.toBeNull()
+    expect(peek()?.textContent).toContain(kids[0].title)
+    expect(route()).toMatchObject({ view: 'console', session: parent.id, peek: kids[0].id })
+    // The same stage and terminal, not drawn again; the instruments are still the parent's.
+    expect(at('stage')).toBe(stage)
+    expect(terminal()).toBe(typed)
+    expect(at('instruments')?.dataset.session).toBe(parent.id)
+  })
+
+  test('Esc closes it, and gives the keys back to where they were: from a terminal, with Alt+P', async () => {
+    await draw({ session: parent.id })
+    await act(async () => terminal().focus())
+    expect(await key(terminal(), 'p', { altKey: true, code: 'KeyP' })).toBe(false)
+    expect(peek()).not.toBeNull()
+    expect(document.activeElement).toBe(peek())
+    expect(await key(peek()!, 'Escape')).toBe(false)
+    expect(peek()).toBeNull()
+    expect(route()).toMatchObject({ session: parent.id, peek: null })
+    expect(document.activeElement).toBe(terminal())
+  })
+
+  test('"go to" puts the session looked at on stage', async () => {
+    await draw({ session: parent.id, peek: kids[1].id })
+    await act(async () => peek()!.querySelector<HTMLButtonElement>('[data-peek-go]')!.click())
+    expect(route()).toMatchObject({ session: kids[1].id, peek: null })
+    expect(peek()).toBeNull()
+  })
+
+  test('the arrows walk it through the family, and the stage stays', async () => {
+    await draw({ session: parent.id, peek: kids[0].id })
+    await key(peek()!, 'ArrowRight')
+    expect(peek()?.dataset.peek).toBe(kids[1].id)
+    expect(route().session).toBe(parent.id)
+  })
+
+  test('the key sheet and the foot list it', async () => {
+    await draw({ session: parent.id })
+    expect(host.querySelector('.frame-keys')?.textContent).toContain('P peek')
+    await key(document.body, '?')
+    expect(host.querySelector('.frame-sheet')?.textContent).toMatch(/peek over the stage/)
   })
 })

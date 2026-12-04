@@ -13,7 +13,7 @@ import { plainTerminals, terminalName, terminalWord } from '../roster/terminals'
 import { LiveTerminal, useCanHost, useHosted, type Hosted } from '../runtime'
 import { actions } from '../world/actions'
 import { age, tilde } from '../world/format'
-import { go, routeStore, select, useRoute } from '../world/route'
+import { go, openOrPeek, routeStore, select, useRoute } from '../world/route'
 import { pendingOf, presentSessions, sessionOf, useWorld, worldStore } from '../world/store'
 import type { Session, World } from '../world/types'
 import { factsOf, familyOf, familyStep, nowOf, parentOf, pulseOf, statusOf, transcriptOf, type Line } from './model'
@@ -182,7 +182,7 @@ function Body({ world, session: s, entered, stageOn }: { world: World; session: 
         </span>
         {family.length > 1 ? (
           family.map((m, i) => (
-            <button key={m.id} type="button" className="stage-chip" {...drawsSession(m.id)} data-state={m.state} aria-current={m.id === s.id ? 'true' : undefined} onClick={() => stageOn(m.id)}>
+            <button key={m.id} type="button" className="stage-chip" {...drawsSession(m.id)} data-state={m.state} aria-current={m.id === s.id ? 'true' : undefined} onClick={(e) => openOrPeek(m.id, e, stageOn)}>
               {i === 0 && <span className="stage-chip-role">parent</span>}
               <StateMark state={m.state} />
               <span className="stage-chip-title">{m.title}</span>
@@ -247,7 +247,7 @@ function ContextFigure({ session: s }: { session: Session }) {
   )
 }
 
-function NowLine({ world, session: s }: { world: World; session: Session }) {
+export function NowLine({ world, session: s }: { world: World; session: Session }) {
   const sent = useSent(s.id)
   const now = nowOf(s, sent)
   return (
@@ -550,7 +550,7 @@ function Transcript({ world, session: s, wide }: { world: World; session: Sessio
   )
 }
 
-function TranscriptLine({ line, armedId }: { line: Line; armedId: string | null }) {
+export function TranscriptLine({ line, armedId }: { line: Line; armedId: string | null }) {
   switch (line.kind) {
     case 'note':
       return <p className="stage-line-note">{line.text}</p>

@@ -492,3 +492,18 @@ describe('the beam and the selection in sight', () => {
     expect(scroller().scrollTop).toBeGreaterThan(followed)
   })
 })
+
+describe('a peek from the roster', () => {
+  test('Alt+click looks at an entry over the stage; the stage keeps its session', async () => {
+    const parent = titled('Idempotent retries')
+    await act(async () => go({ session: parent.id }))
+    const child = titled('Webhook')
+    const e = new MouseEvent('click', { bubbles: true, cancelable: true, altKey: true })
+    act(() => void rowOf(child).dispatchEvent(e))
+    expect(route()).toMatchObject({ view: 'console', session: parent.id, peek: child.id })
+    expect(e.defaultPrevented).toBe(true)
+    // A plain click still puts it on stage, and closes the peek.
+    click(rowOf(child))
+    expect(route()).toMatchObject({ session: child.id, peek: null })
+  })
+})

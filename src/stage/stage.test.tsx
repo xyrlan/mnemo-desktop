@@ -360,3 +360,18 @@ describe('what is drawn', () => {
     expect(now?.textContent).toContain('4m ago')
   })
 })
+
+describe('a peek from the family', () => {
+  test('Alt+click on a chip looks at it over the stage; the stage and its terminal stay', () => {
+    const parent = titled('Idempotent retries')
+    hosted.add(parent.id)
+    mount('Idempotent retries')
+    const term = host.querySelector('[data-fake-terminal]')
+    const chip = [...host.querySelectorAll<HTMLElement>('.stage-chip')].find((c) => c.textContent?.includes('Webhook'))!
+    act(() => void chip.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, altKey: true })))
+    expect(routeStore.getState().route).toMatchObject({ session: parent.id, peek: titled('Webhook').id })
+    expect(staged()).toBe('Idempotent')
+    expect(host.querySelector('[data-fake-terminal]')).toBe(term)
+    expect(term?.getAttribute('data-active')).toBe('true')
+  })
+})

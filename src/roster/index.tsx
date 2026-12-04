@@ -10,7 +10,7 @@ import { OrbitMap } from '../orbit'
 import { PendingCard, armedPending } from '../pending'
 import { useHosted } from '../runtime'
 import { age, sum, tilde, tokens, WORD } from '../world/format'
-import { go, openOnStage, select, useRoute } from '../world/route'
+import { go, openOnStage, openOrPeek, select, useRoute } from '../world/route'
 import { pendingOf, presentSessions, sessionOf, useWorld, worldStore } from '../world/store'
 import type { Pending, Session, World } from '../world/types'
 import { fitStep, reveal, startFit, type Fit, type Measured } from './fit'
@@ -177,7 +177,7 @@ export function Roster() {
       case 'fold':
         return (
           <article key={b.root.id} className="roster-ent roster-fold" data-state="ended">
-            <button type="button" className="roster-main" data-session={b.root.id} {...drawsSession(b.root.id)} onClick={() => openOnStage(b.root.id)}>
+            <button type="button" className="roster-main" data-session={b.root.id} {...drawsSession(b.root.id)} onClick={(e) => openOrPeek(b.root.id, e, openOnStage)}>
               <StateMark state="ended" />
               <span className="roster-title">{b.root.title}</span>
               {b.root.project && <span className="roster-proj">{marks.get(b.root.project)}</span>}
@@ -190,7 +190,7 @@ export function Roster() {
           <article key="heap" className="roster-ent roster-fold roster-heap" data-state="ended">
             <StateMark state="ended" />
             {b.roots.map((r) => (
-              <button key={r.id} type="button" className="roster-title" data-session={r.id} {...drawsSession(r.id)} onClick={() => openOnStage(r.id)}>
+              <button key={r.id} type="button" className="roster-title" data-session={r.id} {...drawsSession(r.id)} onClick={(e) => openOrPeek(r.id, e, openOnStage)}>
                 {r.title}
               </button>
             ))}
@@ -200,7 +200,7 @@ export function Roster() {
         const r = b.root
         return (
           <article key={r.id} className="roster-ent" data-id={r.id} data-state={r.state} data-on={b.on || undefined} data-tight={b.tight || undefined} data-band={b.band}>
-            <button type="button" className="roster-main" data-session={r.id} {...drawsSession(r.id)} data-sel={here === r || undefined} aria-current={here === r || undefined} onClick={() => openOnStage(r.id)}>
+            <button type="button" className="roster-main" data-session={r.id} {...drawsSession(r.id)} data-sel={here === r || undefined} aria-current={here === r || undefined} onClick={(e) => openOrPeek(r.id, e, openOnStage)}>
               <Figure id={r.id} className="roster-fig" />
               <span className="roster-title">{r.title}</span>
               <State session={r} className="roster-st" />
@@ -234,7 +234,7 @@ export function Roster() {
               <div className="roster-kids">
                 {b.kids.map((c) => (
                   <Fragment key={c.id}>
-                    <button type="button" className="roster-kid" data-session={c.id} {...drawsSession(c.id)} data-state={c.state} data-sel={here === c || undefined} aria-current={here === c || undefined} onClick={() => openOnStage(c.id)}>
+                    <button type="button" className="roster-kid" data-session={c.id} {...drawsSession(c.id)} data-state={c.state} data-sel={here === c || undefined} aria-current={here === c || undefined} onClick={(e) => openOrPeek(c.id, e, openOnStage)}>
                       <StateMark state={c.state} className="roster-kid-gl" />
                       <span className="roster-kid-title">{c.title}</span>
                       <span className="roster-kid-st">{wordOf(c)}</span>
