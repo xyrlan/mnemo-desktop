@@ -3,12 +3,54 @@
 import { setActions } from './actions'
 import { fromCapture } from './capture'
 import { startLive } from './live'
+import { routeStore } from './route'
 import { sampleActions, sampleWorld } from './sample'
+import { createSeen, type Look } from './seen'
 import { worldSource, worldStore } from './store'
+import type { World } from './types'
+
+/** What the maintainer looks at now: whether the window has focus, and Console's stage. */
+function lookNow(): Look {
+  const r = routeStore.getState().route
+  let focused = false
+  try {
+    focused = document.hasFocus()
+  } catch {
+    // no document: nobody looks
+  }
+  return { focused, staged: r.view === 'console' ? r.session : null }
+}
+
+/** Every world on its way to the store gets its unseen turns marked (`./seen`), and the marks
+ *  are read again whenever the window takes focus or the stage changes. */
+function marking(put: (world: World) => void): { set: (world: World) => void; stop: () => void } {
+  const seen = createSeen(lookNow)
+  const again = () => {
+    const world = seen.look()
+    if (world) put(world)
+  }
+  const off = routeStore.subscribe((s, p) => void (s.route !== p.route && again()))
+  window.addEventListener('focus', again)
+  return {
+    set: (world) => put(seen.world(world)),
+    stop() {
+      off()
+      window.removeEventListener('focus', again)
+    },
+  }
+}
 
 /** Called once by the frame. Returns how to stop. */
 export function startWorld(): () => void {
-  const { set } = worldStore.getState()
+  const marks = marking(worldStore.getState().set)
+  const stop = start(marks.set)
+  return () => {
+    stop()
+    marks.stop()
+  }
+}
+
+function start(set: (world: World) => void): () => void {
   const source = worldSource()
   if (source === 'live') return startLive(set)
 

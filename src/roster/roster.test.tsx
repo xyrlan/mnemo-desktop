@@ -79,6 +79,16 @@ describe('the roster lists the fleet', () => {
     expect(headings()).toEqual([expect.stringMatching(/^Waiting for you5/), 'Working1', 'Your turn5'])
   })
 
+  test('a turn nobody has seen stands in Done, above Working, and its entry says so', async () => {
+    const dark = titled('Dark theme')
+    await act(async () => worldStore.getState().set({ ...world, sessions: world.sessions.map((s) => (s.id === dark.id ? { ...s, unseen: true } : s)) }))
+    expect(headings()).toEqual([expect.stringMatching(/^Waiting for you5/), 'Done1', 'Working1', 'Your turn4'])
+    const row = rowOf(dark)
+    expect(row.querySelector('.mn-state')!.hasAttribute('data-unseen')).toBe(true)
+    expect(row.textContent).toContain('done')
+    expect(rowOf(titled('Flaky snapshot')).querySelector('[data-unseen]')).toBeNull()
+  })
+
   test('a child is drawn inside its parent’s entry', () => {
     const entry = rowOf(titled('Idempotent retries')).closest('.roster-ent') as HTMLElement
     for (const text of ['Webhook signature', 'Forward-only migration', 'Cursor pagination', 'Tenant in every']) expect(entry.contains(rowOf(titled(text)))).toBe(true)

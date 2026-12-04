@@ -39,6 +39,7 @@ function session(s: Raw): Session {
     hosted: !!s.live && s.role === 'parent',
     state: s.state as SessionState,
     abandoned: !!s.abandoned,
+    unseen: !!s.unseen,
     project: s.project ?? null,
     root: s.cwd ?? null,
     cwd: s.cwd ?? null,

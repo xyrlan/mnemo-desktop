@@ -107,6 +107,20 @@ describe('the scene', () => {
     expect($(`[data-moon="${titled('Webhook signature check').id}"]`)?.dataset.state).toBe('need')
   })
 
+  test('a turn nobody has seen is marked on its body, its label and its moon', async () => {
+    const dark = titled('Dark theme').id
+    const kid = titled('Empty state for the orders').id
+    worldStore.getState().set({ ...world(), sessions: world().sessions.map((s) => (s.id === dark || s.id === kid ? { ...s, state: 'idle', unseen: true } : s)) })
+    await show(<OrbitView />)
+    const body = $(`[data-body="${dark}"]`)!
+    expect(body.hasAttribute('data-unseen')).toBe(true)
+    expect(body.querySelector('.orbit-g-unseen')).not.toBeNull()
+    expect(body.getAttribute('aria-label')).toContain('your turn, not seen yet')
+    expect($(`[data-label="${dark}"]`)?.textContent).toContain('not seen yet')
+    expect($(`[data-moon="${kid}"]`)?.querySelector('.orbit-g-unseen')).not.toBeNull()
+    expect($(`[data-body="${titled('Flaky snapshot').id}"]`)!.hasAttribute('data-unseen')).toBe(false)
+  })
+
   test('the centre says how many rules memory holds', async () => {
     await show(<OrbitView />)
     expect($('.orbit-core-cap')?.textContent).toBe('4,160 rules in memory')

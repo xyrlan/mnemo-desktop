@@ -74,3 +74,28 @@ The bundle: 3.38 MB in all, in 64 files, its art among it. While the interface t
 before was still in the build it was 16.85 MB, of which 13.39 MB was reached only through the
 code editor that interface's diff opened (`bundle.mjs --behind` says what stands behind a
 door).
+
+## A change of view with a panel open (2026-12-04, #586)
+
+In Console an open panel is a column of the layout, and the instruments are not drawn while it
+is open. `--panel <id>` keeps that panel open through the thirty changes:
+
+    pnpm exec vite build
+    node tools/perf/view-change.mjs --json                     # no panel
+    node tools/perf/view-change.mjs --panel settings --json    # a side panel
+    node tools/perf/view-change.mjs --panel changes --json     # a wide one
+
+Three runs of each, 2560×1440, the sample world, motion full, in the harness's Chromium on the
+machine of the swap, with other work running on it. The median, over the six pairs, of the
+key to the first frame of the new view:
+
+| panel | before #586 (over the stage) | after (a column) |
+| --- | --- | --- |
+| none | 154 ms | 150 ms |
+| Settings | 172 ms | 146 ms |
+| Changes | 198 ms | 175 ms |
+
+Opening a panel adds nothing a run can tell apart from its noise. A panel was already costing
+the change of view, and the column costs less, because Console then has no instruments to draw.
+The numbers are higher than the swap's 108 to 156 ms for the machine's load that day: compare
+within a row, not across the two sections.

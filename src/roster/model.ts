@@ -4,7 +4,7 @@
 
 import { WORD } from '../world/format'
 import { childrenOf, pendingOf, rootOf, roots, rosterOrder, urgency } from '../world/store'
-import { STATE_ORDER, type Session, type SessionState, type World } from '../world/types'
+import { ATTENTION_ORDER, attentionOf, type Attention, type Session, type World } from '../world/types'
 
 /** attention: the bands, most urgent first. project: the same order inside each project. */
 export type Group = 'attention' | 'project'
@@ -14,14 +14,15 @@ export type Group = 'attention' | 'project'
  *  children of the family on stage behind their count. */
 export type Density = 0 | 1 | 2 | 3
 
-/** 0 waiting for you, 1 working, 2 your turn, 3 ended. */
-export type Band = 0 | 1 | 2 | 3
-export const BANDS: readonly string[] = ['Waiting for you', 'Working', 'Your turn', 'Ended']
+/** 0 waiting for you, 1 done (a turn that ended while you looked elsewhere), 2 working, 3 your
+ *  turn (seen), 4 ended. */
+export type Band = 0 | 1 | 2 | 3 | 4
+export const BANDS: readonly string[] = ['Waiting for you', 'Done', 'Working', 'Your turn', 'Ended']
 
-const BAND_OF: Record<SessionState, Band> = { need: 0, stalled: 0, ready: 0, working: 1, idle: 2, ended: 3 }
+const BAND_OF: Record<Attention, Band> = { need: 0, stalled: 0, ready: 0, done: 1, working: 2, idle: 3, ended: 4 }
 
 /** A family's band: where its most urgent member puts it. */
-export const bandOf = (world: World, root: Session): Band => BAND_OF[STATE_ORDER[urgency(world, root)] ?? 'ended']
+export const bandOf = (world: World, root: Session): Band => BAND_OF[ATTENTION_ORDER[urgency(world, root)] ?? 'ended']
 
 /** The roots in the order the roster lists them. By project, the projects come as the world
  *  has them (most sessions first), a session with no project last, and attention orders the
@@ -67,8 +68,10 @@ export function projectMarks(world: World): Map<string, string> {
   return out
 }
 
-/** The state's word, or the more exact one the session earned. */
+/** The state's word, or the more exact one the session earned: `done` for a turn nobody has
+ *  seen, as its band says. */
 export function wordOf(s: Session): string {
+  if (attentionOf(s) === 'done') return 'done'
   if (s.state === 'need' && s.abandoned) return 'gave up waiting'
   if (s.state === 'ended' && !s.live && s.prs.some((p) => p.state === 'merged')) return 'merged'
   return WORD[s.state]
@@ -129,7 +132,7 @@ export function plan(world: World, { here = null, group = 'attention', density =
   const band = new Map(list.map((r) => [r.id, bandOf(world, r)]))
   const stage = here ? rootOf(world, here) : null
   const marksOf = projectMarks(world)
-  const heap = density >= 3 && group === 'attention' ? list.filter((r) => band.get(r.id) === 3 && r !== stage) : []
+  const heap = density >= 3 && group === 'attention' ? list.filter((r) => band.get(r.id) === 4 && r !== stage) : []
   const out: Block[] = []
   let last: string | null = null
   for (const root of list) {
@@ -148,13 +151,13 @@ export function plan(world: World, { here = null, group = 'attention', density =
       continue
     }
     const on = root === stage
-    if (root.state === 'ended' && b === 3 && !on) {
+    if (root.state === 'ended' && b === 4 && !on) {
       out.push({ kind: 'fold', root })
       continue
     }
     const all = childrenOf(world, root)
     const kids = all.filter((c) => (on && density < 3) || c === here || c.state !== 'ended' || pendingOf(world, c.id).length > 0)
-    const tight = !on && !roomy?.has(root.id) && (density >= 2 || (density >= 1 && b === 2))
+    const tight = !on && !roomy?.has(root.id) && (density >= 2 || (density >= 1 && b === 3))
     out.push({ kind: 'entry', root, band: b, on, tight, kids, hidden: all.length - kids.length })
   }
   return out

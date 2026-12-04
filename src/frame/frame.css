@@ -117,6 +117,27 @@
 .mn .frame-console[data-instruments] { grid-template-columns: var(--frame-roster) minmax(0, 1fr) var(--frame-insts); }
 .mn .frame-col { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 
+/* An open panel, in Console, is a column of the layout: the grid keeps its room empty and the
+   panel (src/panels/panels.css), which lies over the views, is sized to it, so the two are one
+   width by the same rule. It takes the instruments' room (they are not drawn while it is open),
+   then the stage's, down to the least the stage keeps: a terminal of `--frame-stage-cols`
+   columns of the terminal's font (JetBrains Mono's cells are 0.6 of its size) and the stage's
+   margins round it. Short of that the panel narrows, to `--frame-panel-least` and no further;
+   only a window too small for the roster, that terminal and that panel narrows the stage below
+   it. The room changes at once and never moves: a terminal sized again is a PTY resized, and
+   Claude Code draws its whole screen anew, so it happens once per open or close, not per frame.
+   Orbit and Score hold no terminal: there the panel lies over the view (panels.css). */
+.mn {
+  --frame-stage-cols: 64;
+  --frame-stage-min: calc(var(--frame-stage-cols) * 0.6 * var(--font-size, 13px) + 4.5em);
+  --frame-panel-least: 22em;
+  --frame-panel: 44em;
+  --frame-panel-room: clamp(var(--frame-panel-least), 100% - var(--frame-roster) - var(--frame-stage-min), var(--frame-panel));
+}
+.mn[data-panel='wide'] { --frame-panel: 84em; }
+.mn .frame-console[data-panel] { grid-template-columns: var(--frame-roster) minmax(0, 1fr) var(--frame-panel-room); }
+.mn[data-view='console'] .mn-panel { width: var(--frame-panel-room); box-shadow: none; }
+
 /* ── the foot: the command line, and the keys in short ── */
 .mn .frame-foot { flex: none; position: relative; z-index: 6; display: flex; align-items: center; gap: 1.2em; height: var(--frame-foot); padding: 0 var(--frame-pad); border-top: 1px solid var(--line); min-width: 0; white-space: nowrap; background: var(--void); }
 /* Where the top bar has no James (the overlays piece is not in the build), his panel docks its

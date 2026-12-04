@@ -12,7 +12,7 @@ import { Starfield } from '../ds'
 import { Instruments } from '../instruments'
 import { Menu, drawnAt, menuByKey } from '../menu'
 import { OrbitView } from '../orbit'
-import { Panels } from '../panels'
+import { Panels, usePanelSize } from '../panels'
 import { answerArmed, nextPending, replyArmed } from '../pending'
 import { Roster, rosterShown } from '../roster'
 import { plainTerminals } from '../roster/terminals'
@@ -37,10 +37,12 @@ const ORDER: readonly View[] = ['orbit', 'console', 'score']
 export const MOVE_MS = 320
 
 /** Console: the roster, the stage, and the instruments of the session on stage. `wide` gives
- *  the instruments' room to the stage. */
+ *  the instruments' room to the stage. An open panel takes their room, and as much of the
+ *  stage's as leaves its terminal the least it keeps (frame.css, "an open panel"). */
 function ConsoleLayout() {
   const session = useRoute((r) => r.session)
   const wide = useRoute((r) => r.wide)
+  const panel = usePanelSize()
   const known = useWorld((w) => !!sessionOf(w, session))
   const sessions = useWorld((w) => presentSessions(w).length)
   const hosted = useHosted()
@@ -54,9 +56,9 @@ function ConsoleLayout() {
     if (first) go({ session: first.id })
   }, [known, terminal, sessions])
 
-  const instruments = known && !wide
+  const instruments = known && !wide && !panel
   return (
-    <div className="frame-console" data-wide={wide || undefined} data-instruments={instruments || undefined}>
+    <div className="frame-console" data-wide={wide || undefined} data-instruments={instruments || undefined} data-panel={panel ?? undefined}>
       <div className="frame-col" data-col="roster">
         <Roster />
       </div>
@@ -232,6 +234,7 @@ export function Frame() {
   const view = useRoute((r) => r.view)
   const reduced = useReduced()
   const james = useJames()
+  const panel = usePanelSize()
   const root = useRef<HTMLDivElement>(null)
   // The boot sequence: decided once, at launch, from where the app opens.
   const [boot, setBoot] = useState<BootPhase | null>(() => (bootsNow(routeStore.getState().route, still()) ? 'playing' : null))
@@ -327,7 +330,7 @@ export function Frame() {
   }, [])
 
   return (
-    <div ref={root} className="mn" data-view={view} data-world={worldSource()} data-motion={reduced ? 'reduced' : undefined} data-boot={boot ?? undefined} data-james={james ? true : undefined}>
+    <div ref={root} className="mn" data-view={view} data-world={worldSource()} data-motion={reduced ? 'reduced' : undefined} data-boot={boot ?? undefined} data-james={james ? true : undefined} data-panel={panel ?? undefined}>
       <Starfield />
       <div className="frame">
         <TopBar />
@@ -337,7 +340,8 @@ export function Frame() {
           <Views />
           {/* The clip of the launch, over Orbit until Orbit has opened out of it. */}
           {boot && <Boot phase={boot} onPhase={onBoot} />}
-          {/* The open panel, over the views and under the top bar and the foot. */}
+          {/* The open panel, under the top bar and the foot: beside Console's stage, over Orbit
+              and Score. */}
           <Panels />
         </main>
         <footer className="frame-foot">

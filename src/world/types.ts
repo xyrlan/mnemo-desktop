@@ -20,6 +20,16 @@ export type SessionState = 'need' | 'working' | 'ready' | 'stalled' | 'idle' | '
 /** Most urgent first: the order of attention every view sorts by. */
 export const STATE_ORDER: readonly SessionState[] = ['need', 'stalled', 'ready', 'working', 'idle', 'ended']
 
+/** Where a session stands in the order of attention: its state, or `done` for an `idle` one
+ *  whose turn ended while nobody looked (`Session.unseen`). */
+export type Attention = SessionState | 'done'
+
+/** Most urgent first. A turn you have not seen comes before the sessions still working: they
+ *  need nothing of you yet, and it does. Every list that sorts by attention reads this. */
+export const ATTENTION_ORDER: readonly Attention[] = ['need', 'stalled', 'ready', 'done', 'working', 'idle', 'ended']
+
+export const attentionOf = (s: Pick<Session, 'state' | 'unseen'>): Attention => (s.unseen && s.state === 'idle' ? 'done' : s.state)
+
 export interface PullRequest {
   number: number
   url: string
@@ -50,6 +60,10 @@ export interface Session {
   state: SessionState
   /** A `need` nobody answered for so long that mnemo gave up on it. */
   abandoned: boolean
+  /** Its turn ended while the maintainer looked elsewhere, and nobody has looked at it since
+   *  (`src/world/seen.ts`). Only ever true while its turn is over (idle, ready, stalled). The
+   *  live source never says it: the app marks it from what it saw change. */
+  unseen: boolean
   /** The repo's name; a worktree's session belongs to its repo. */
   project: string | null
   /** The repo's root, for actions that need a place. */
