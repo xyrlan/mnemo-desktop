@@ -24,7 +24,24 @@ pub type PaneId = u32;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Output(Vec<u8>),
+    /// What the program now says of itself (`Report`); `None` once it says nothing, or has ended.
+    Status(Option<Report>),
     Exit(Option<i32>),
+}
+
+/// Where the program in a terminal says it is, in its own words: OSC 7501, the Program Status
+/// Protocol, which Claude Code speaks to a terminal that answers its probe (`screen.rs`). Only
+/// the program's own report: one about a subagent (with an `id`) is not the terminal's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Report {
+    /// `idle`, `working`, `done`, `blocked` or `error`.
+    pub state: String,
+    /// What a `blocked` one waits for: `permission`, `question` or `auth`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// What it is doing, asks or failed at, decoded: "approve Bash: npm test".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msg: Option<String>,
 }
 
 /// A terminal the host keeps: its folder (the one it last reported, else the one it started
@@ -91,6 +108,10 @@ pub enum Message {
     },
     /// The payload is what `id` printed.
     Output { id: PaneId },
+    /// `id`'s program reported where it is (`Event::Status`). An app from before this message
+    /// skips it as one it cannot read (`client.rs`), and a daemon from before it never sends it,
+    /// so neither side has to be replaced for it: `VERSION` stays.
+    Status { id: PaneId, report: Option<Report> },
     Exit { id: PaneId, code: Option<i32> },
 }
 
@@ -175,6 +196,18 @@ mod tests {
         assert_eq!(reply, serde_json::json!({ "ev": "reply", "req": 1, "ok": { "version": 9 } }));
         let failed = serde_json::to_value(Message::reply(3, Err("no".into()))).unwrap();
         assert_eq!(failed, serde_json::json!({ "ev": "reply", "req": 3, "err": "no" }));
+    }
+
+    #[test]
+    fn a_report_travels_as_a_message_of_its_own() {
+        let report = Report { state: "blocked".into(), kind: Some("question".into()), msg: Some("answer: red or blue?".into()) };
+        let said = serde_json::to_value(Message::Status { id: 4, report: Some(report.clone()) }).unwrap();
+        assert_eq!(said, serde_json::json!({ "ev": "status", "id": 4, "report": { "state": "blocked", "kind": "question", "msg": "answer: red or blue?" } }));
+        assert_eq!(serde_json::from_value::<Message>(said).unwrap(), Message::Status { id: 4, report: Some(report) });
+        let cleared = serde_json::to_value(Message::Status { id: 4, report: None }).unwrap();
+        assert_eq!(cleared, serde_json::json!({ "ev": "status", "id": 4, "report": null }));
+        let bare = Report { state: "done".into(), kind: None, msg: None };
+        assert_eq!(serde_json::to_value(&bare).unwrap(), serde_json::json!({ "state": "done" }));
     }
 
     #[test]

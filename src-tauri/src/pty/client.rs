@@ -183,6 +183,12 @@ fn read_all(stream: UnixStream, book: Arc<Mutex<Book>>) {
                     sink(Event::Output(payload));
                 }
             }
+            Message::Status { id, report } => {
+                let sink = lock(&book).sinks.get(&id).cloned();
+                if let Some(sink) = sink {
+                    sink(Event::Status(report));
+                }
+            }
             Message::Exit { id, code } => {
                 let sink = {
                     let mut b = lock(&book);

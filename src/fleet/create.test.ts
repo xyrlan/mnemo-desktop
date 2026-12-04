@@ -5,7 +5,7 @@ import { child, parent } from '../mission/fixtures'
 import { createFleet, PRS_EVERY, type FleetSources, type PolledMove } from './create'
 import type { Shown } from '../shell/while-shown'
 import { HOOK_TRUST_MS } from './model'
-import type { AgentEvent, WorktreeInfo } from './upstream'
+import type { AgentEvent, PaneReport, WorktreeInfo } from './upstream'
 import type { Fleet, WorktreeNode } from './types'
 
 const ROOT = '/Users/me/github/app'
@@ -40,12 +40,13 @@ function harness(opts: { home?: HomeSnapshot; trees?: Record<string, WorktreeInf
     t: 1_000_000,
     home: opts.home ?? homeOf(repo(ROOT)),
     mission: EMPTY_MISSION,
-    panes: {} as Record<number, { id: number; sessionId?: string }>,
+    panes: {} as Record<number, { id: number; sessionId?: string; cwd?: string }>,
     shown: null as string | null,
     trees: opts.trees ?? { [ROOT]: TREES },
   }
   const changed = new Set<() => void>()
   let hook: ((e: AgentEvent) => void) | null = null
+  let reported: ((paneId: number, report: PaneReport | null) => void) | null = null
   const unhooked = vi.fn()
   const listWorktrees = vi.fn(async (root: string) => {
     const t = s.trees[root]
@@ -61,6 +62,10 @@ function harness(opts: { home?: HomeSnapshot; trees?: Record<string, WorktreeInf
     listWorktrees,
     subscribeAgentEvents: (cb) => {
       hook = cb
+      return unhooked
+    },
+    subscribePaneReports: (cb) => {
+      reported = cb
       return unhooked
     },
     onChange: (cb) => {
@@ -90,6 +95,10 @@ function harness(opts: { home?: HomeSnapshot; trees?: Record<string, WorktreeInf
     fire,
     emit(e: Partial<AgentEvent> & Pick<AgentEvent, 'sessionId' | 'kind'>) {
       hook!({ cwd: ROOT, at: s.t, ...e })
+    },
+    /** Pane `paneId` reports `report` (`null`: it cleared it). */
+    report(paneId: number, report: PaneReport | null) {
+      reported!(paneId, report)
     },
     later(ms: number) {
       s.t += ms
@@ -344,6 +353,99 @@ describe('state from hooks', () => {
   })
 })
 
+describe('state from the pane’s own reports', () => {
+  // What Claude Code 2.1.336 reported in a pane (`src-tauri/src/pty/screen.rs`).
+  const working: PaneReport = { state: 'working' }
+  const done: PaneReport = { state: 'done' }
+  const question: PaneReport = { state: 'blocked', kind: 'question', msg: 'answer: Do you prefer red or blue? (Red · Blue)' }
+  const permission: PaneReport = { state: 'blocked', kind: 'permission', msg: 'approve Bash: npm test' }
+
+  it('moves the session its pane runs, and neither a poll nor a hook overrules it', async () => {
+    const h = harness()
+    await h.settle()
+    h.s.panes = { 4: { id: 4, sessionId: 'a' } }
+    h.poll([parent({ session_id: 'a', status: 'busy', cwd: ROOT })])
+    h.report(4, done)
+    expect(h.wt(ROOT).agents[0]).toMatchObject({ sessionId: 'a', state: 'done', paneId: 4 })
+    expect(h.fleet.reported('a')).toBe(true)
+    // A poll from a moment ago, a hook for something that happened: neither is where it is now.
+    h.later(HOOK_TRUST_MS * 4)
+    h.poll([parent({ session_id: 'a', status: 'busy', cwd: ROOT })])
+    h.emit({ sessionId: 'a', kind: 'prompt' })
+    expect(h.wt(ROOT).agents[0].state).toBe('done')
+
+    h.report(4, question)
+    expect(h.wt(ROOT).agents[0]).toMatchObject({ state: 'needs-you', waitingFor: 'question' })
+    // The Notification hook's words would make an AskUserQuestion a permission.
+    h.emit({ sessionId: 'a', kind: 'notification', message: 'Claude needs your permission to use AskUserQuestion' })
+    h.emit({ sessionId: 'a', kind: 'stop' })
+    expect(h.wt(ROOT).agents[0]).toMatchObject({ state: 'needs-you', waitingFor: 'question' })
+    h.report(4, permission)
+    expect(h.wt(ROOT).agents[0]).toMatchObject({ state: 'needs-you', waitingFor: 'permission' })
+    // Ctrl+C in a turn, or Esc on the prompt: nothing finished.
+    h.report(4, { state: 'idle' })
+    expect(h.wt(ROOT).agents[0]).toMatchObject({ state: 'idle', waitingFor: null })
+    // Not listed by a poll, it is still there: its pane says so.
+    h.later(HOOK_TRUST_MS * 4)
+    h.poll([])
+    expect(h.wt(ROOT).agents.map((a) => a.sessionId)).toEqual(['a'])
+  })
+
+  it('leaves a session whose pane never reported to hooks and polls, as before', async () => {
+    const h = harness()
+    await h.settle()
+    h.s.panes = { 4: { id: 4, sessionId: 'a' }, 5: { id: 5, sessionId: 'b' } }
+    h.poll([parent({ session_id: 'a', status: 'busy', cwd: ROOT }), parent({ session_id: 'b', status: 'busy', cwd: WT })])
+    h.report(4, working)
+    expect(h.fleet.reported('b')).toBe(false)
+    h.emit({ sessionId: 'b', kind: 'notification', message: 'Claude needs your permission to use Bash', cwd: WT })
+    expect(h.wt(WT).agents[0]).toMatchObject({ sessionId: 'b', state: 'needs-you', waitingFor: 'permission' })
+    h.emit({ sessionId: 'b', kind: 'stop', cwd: WT })
+    expect(h.wt(WT).agents[0].state).toBe('done')
+    h.later(HOOK_TRUST_MS)
+    h.poll([parent({ session_id: 'a', status: 'idle', cwd: ROOT }), parent({ session_id: 'b', status: 'busy', cwd: WT })])
+    expect(h.wt(WT).agents[0].state).toBe('working')
+    expect(h.wt(ROOT).agents[0].state).toBe('working')
+    h.later(HOOK_TRUST_MS)
+    h.poll([parent({ session_id: 'a', status: 'busy', cwd: ROOT })])
+    expect(h.wt(WT).agents).toEqual([])
+  })
+
+  it('takes a report its pane gave before the app knew which session the pane runs', async () => {
+    const h = harness()
+    await h.settle()
+    h.s.panes = { 4: { id: 4, cwd: WT } }
+    h.report(4, permission)
+    expect(h.wt(WT).agents).toEqual([])
+    h.s.panes = { 4: { id: 4, cwd: WT, sessionId: 'a' } }
+    h.fire()
+    expect(h.wt(WT).agents[0]).toMatchObject({ sessionId: 'a', state: 'needs-you', waitingFor: 'permission', paneId: 4 })
+    // A new session in the same pane (`/clear`) is the one its report is about from then on.
+    h.s.panes = { 4: { id: 4, cwd: WT, sessionId: 'a2' } }
+    h.fire()
+    expect(h.fleet.reported('a2')).toBe(true)
+    expect(h.fleet.reported('a')).toBe(false)
+    expect(h.wt(WT).agents.find((x) => x.sessionId === 'a2')).toMatchObject({ state: 'needs-you', waitingFor: 'permission' })
+  })
+
+  it('hands the session back to hooks and polls once its pane clears the report, or ends', async () => {
+    const h = harness()
+    await h.settle()
+    h.s.panes = { 4: { id: 4, sessionId: 'a' } }
+    h.report(4, working)
+    h.report(4, null)
+    expect(h.fleet.reported('a')).toBe(false)
+    h.emit({ sessionId: 'a', kind: 'stop' })
+    expect(h.wt(ROOT).agents[0].state).toBe('done')
+
+    // Ended while it still reported: the report standing does not bring it back.
+    h.report(4, working)
+    h.emit({ sessionId: 'a', kind: 'end' })
+    h.fire()
+    expect(h.wt(ROOT).agents).toEqual([])
+  })
+})
+
 describe('polled moves', () => {
   const watch = (h: ReturnType<typeof harness>) => {
     const seen: PolledMove[] = []
@@ -378,6 +480,36 @@ describe('polled moves', () => {
     const seen = watch(h)
     h.poll([], [child({ id: 'c1', session_id: 'c1-full', cwd: KID, tempo: 'blocked', needs: 'approve Bash: rm -rf dist' })])
     expect(seen).toEqual([{ sessionId: 'c1-full', cwd: KID, child: true, state: 'needs-you', waitingFor: 'permission', ask: 'Bash: rm -rf dist', at: 1_000_000 }])
+  })
+
+  it('tells what a pane reported, with what it asks, and nothing of a session first seen through it', async () => {
+    const h = harness()
+    await h.settle()
+    h.s.panes = { 4: { id: 4, sessionId: 'a' }, 6: { id: 6, sessionId: 'z', cwd: WT } }
+    h.poll([parent({ session_id: 'a', status: 'busy', cwd: ROOT })])
+    const seen = watch(h)
+    h.report(4, { state: 'blocked', kind: 'permission', msg: 'approve Bash: npm test' })
+    h.later(1000)
+    // What it is doing is no ask.
+    h.report(4, { state: 'working', msg: 'Running npm test' })
+    h.report(4, { state: 'working' })
+    h.report(4, { state: 'done' })
+    h.report(4, { state: 'working' })
+    h.report(4, { state: 'idle' })
+    h.report(4, { state: 'blocked', kind: 'question', msg: 'answer: Which file?' })
+    h.report(4, { state: 'error', msg: 'API Error: 529 overloaded' })
+    expect(seen).toEqual([
+      { sessionId: 'a', cwd: ROOT, child: false, state: 'needs-you', waitingFor: 'permission', ask: 'Bash: npm test', at: 1_000_000, reported: true },
+      { sessionId: 'a', cwd: ROOT, child: false, state: 'working', waitingFor: null, ask: null, at: 1_001_000, reported: true },
+      { sessionId: 'a', cwd: ROOT, child: false, state: 'done', waitingFor: null, ask: null, at: 1_001_000, reported: true },
+      { sessionId: 'a', cwd: ROOT, child: false, state: 'working', waitingFor: null, ask: null, at: 1_001_000, reported: true },
+      { sessionId: 'a', cwd: ROOT, child: false, state: 'needs-you', waitingFor: 'question', ask: 'answer: Which file?', at: 1_001_000, reported: true },
+    ])
+    // Already waiting on you: an error is no new move. A page reloaded is told a pane's standing
+    // report as if it were new: a session the fleet had not seen moved.
+    h.report(6, { state: 'blocked', kind: 'permission', msg: 'approve Bash: ls' })
+    expect(seen).toHaveLength(5)
+    expect(h.wt(WT).agents[0]).toMatchObject({ sessionId: 'z', state: 'needs-you' })
   })
 
   it('tells nothing a hook already moved', async () => {

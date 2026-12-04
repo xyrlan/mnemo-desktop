@@ -15,8 +15,11 @@ export type Cards = { cards: Card[] }
 /** Everything the notifier reads or does outside itself, so tests drive it without Tauri. */
 export type NotifierDeps = {
   subscribe(cb: (e: AgentEvent) => void): () => void
-  /** What polling saw move that no hook told of: the only news where there are no hooks. */
+  /** What polling saw move that no hook told of: the only news where there are no hooks. And
+   *  what a pane reported of its session (`reported`), the news wherever a pane reports. */
   polled(cb: (m: PolledMove) => void): () => void
+  /** Whether session `sessionId`'s pane reports where it is (`FleetHandle.reported`). */
+  reported(sessionId: string): boolean
   repos(): readonly RepoNode[]
   /** The session on screen (`shownSession`), or null. */
   shown(): Shown | null
@@ -64,6 +67,10 @@ export type Notifier = {
  * rest, up to a poll late. Where both hear a move, the fleet passes on only the first: a poll
  * finds the agent already where the hook put it. A poll that lands just before the hook is the
  * one race, and the hook then only updates the card the poll made.
+ *
+ * A session whose pane reports where it is (Claude Code's own OSC 7501) is told by its reports
+ * alone, on every system: they say whether it asks a permission or a question, where a hook's
+ * words only suggest it. Its hooks still say which prompts nobody sent.
  */
 export function createNotifier(deps: NotifierDeps): Notifier {
   const cards = createStore<Cards>(() => ({ cards: [] }))
@@ -110,6 +117,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       quiet.delete(e.sessionId)
       if (leave) return
     }
+    if (deps.reported(e.sessionId)) return
     const alert = alertFor(e, repos)
     if (alert) tell(alert, key, false)
   }
@@ -125,9 +133,11 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     // Done after an ask, with no work seen between: it was answered between two polls, as a
     // person's prompt would have said.
     if (m.state === 'done' && told.get(key)?.kind !== 'done') told.delete(key)
-    const kind = m.state === 'done' ? 'done' : (m.waitingFor ?? 'permission')
+    // A reported error or login wait is no permission: the report's own words say what it is.
+    const kind = m.state === 'done' ? 'done' : (m.waitingFor ?? (m.reported ? 'question' : 'permission'))
     const message = m.ask && kind === 'permission' ? `Needs your permission: ${m.ask}` : m.ask
-    tell(alertOf({ sessionId: m.sessionId, cwd: m.cwd, kind, message, at: m.at }, repos), key, true)
+    // A report says as much as a hook would, and more.
+    tell(alertOf({ sessionId: m.sessionId, cwd: m.cwd, kind, message, at: m.at }, repos), key, !m.reported)
   }
 
   const tell = (alert: Alert, key: string, polled: boolean) => {

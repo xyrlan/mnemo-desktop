@@ -153,6 +153,7 @@ fn subscriber(owner: u64, tx: mpsc::Sender<Vec<u8>>) -> Subscriber {
         send: Box::new(move |id, e| {
             let f = match e {
                 Event::Output(bytes) => frame(&Message::Output { id }, &bytes),
+                Event::Status(report) => frame(&Message::Status { id, report }, &[]),
                 Event::Exit(code) => frame(&Message::Exit { id, code }, &[]),
             };
             f.map_or(true, |f| tx.send(f).is_ok())

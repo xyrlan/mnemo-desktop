@@ -1,12 +1,13 @@
 import type { HomeSnapshot } from '../home/types'
 import { basename, norm, within } from '../path/path'
 import { allChildren, needKind, permissionAsk, type ChildSession, type ParentSession, type Pr as MissionPr, type Snapshot } from '../mission/types'
-import type { AgentEvent, WorktreeInfo } from './upstream'
+import type { AgentEvent, PaneReport, WorktreeInfo } from './upstream'
 import type { AgentNode, AgentState, PrNode, RepoNode, WaitingFor, WorktreeNode } from './types'
 
 /** An agent as the fleet tracks it between reads. `flaggedAt`: when it last went to `done` or
  *  `needs-you`, which is what makes its worktree unread. `hookAt`: when a hook last said
- *  something of it; polling does not overrule a hook younger than `HOOK_TRUST_MS`. */
+ *  something of it; polling does not overrule a hook younger than `HOOK_TRUST_MS`. Neither
+ *  overrules the report of the pane it runs in (`createFleet`). */
 export type Tracked = {
   sessionId: string
   cwd: string
@@ -107,6 +108,30 @@ export function eventNext(e: Pick<AgentEvent, 'kind' | 'message'>, prev: Tracked
     case 'end':
       return 'end'
   }
+}
+
+/** A pane's own report as the fleet's state: `kind` tells a permission from a question with no
+ *  words to read. Ctrl+C in a turn, and Esc on a prompt, report `idle`: nothing finished. An
+ *  error (a rate limit, an API failure) waits on you, as `claude agents` shows it. */
+export function reportNext(r: PaneReport): Next {
+  switch (r.state) {
+    case 'working':
+      return { state: 'working', waitingFor: null }
+    case 'done':
+      return { state: 'done', waitingFor: null }
+    case 'idle':
+      return { state: 'idle', waitingFor: null }
+    case 'blocked':
+      return { state: 'needs-you', waitingFor: r.kind === 'permission' || r.kind === 'question' ? r.kind : null }
+    case 'error':
+      return { state: 'needs-you', waitingFor: null }
+  }
+}
+
+/** What a reported ask asks, as a poll of a dispatched child words it (`permissionAsk`): the
+ *  tool call a permission asks about, else the report's own words. */
+export function reportAsk(r: PaneReport): string | null {
+  return r.state === 'blocked' || r.state === 'error' ? permissionAsk({ needs: r.msg ?? null }) : null
 }
 
 /** `prev` moved to `next` at `at`. A move into `done` or `needs-you` flags the agent; so does

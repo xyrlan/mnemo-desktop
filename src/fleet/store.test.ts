@@ -29,6 +29,7 @@ vi.mock('../layout/app-store', async () => {
 vi.mock('./upstream', () => ({
   listWorktrees: vi.fn(async (root: string) => [{ path: root, branch: 'main', head: 'x', isMain: true, dispatched: false, dirty: false, setupJob: null }]),
   subscribeAgentEvents: vi.fn(() => () => {}),
+  subscribePaneReports: vi.fn(() => () => {}),
 }))
 
 describe('the live fleet', () => {

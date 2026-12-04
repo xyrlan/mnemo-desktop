@@ -15,6 +15,8 @@ let opened: Array<[string, string | null]>
 let opens: boolean
 let unsubscribed: number
 let nativeFails: boolean
+/** The sessions whose pane reports where they are. */
+let reporting: Set<string>
 
 function make(over: Partial<NotifierDeps> = {}) {
   return createNotifier({
@@ -26,6 +28,7 @@ function make(over: Partial<NotifierDeps> = {}) {
       poll = cb
       return () => void unsubscribed++
     },
+    reported: (sessionId) => reporting.has(sessionId),
     repos: () => REPOS,
     shown: () => world.shown,
     focused: () => world.focused,
@@ -60,6 +63,7 @@ beforeEach(() => {
   opens = true
   unsubscribed = 0
   nativeFails = false
+  reporting = new Set()
   vi.useFakeTimers()
 })
 afterEach(() => vi.useRealTimers())
@@ -446,5 +450,82 @@ describe('from both sources at once: one notification per event', () => {
     poll(moved('s-x', '/code/lib', 'done'))
     emit(stop('s-x', '/code/lib'))
     expect([n.cards.getState().cards, sounds, native]).toEqual([[], 0, []])
+  })
+})
+
+describe('from a pane that reports where its session is (Claude Code’s OSC 7501)', () => {
+  // As the fleet passes a report on (`reportAsk`): a permission's tool call, a question's words.
+  const reported = (sessionId: string, cwd: string, state: PolledMove['state'], over: Partial<PolledMove> = {}): PolledMove => ({
+    sessionId, cwd, child: false, state, waitingFor: null, ask: null, at: 1, reported: true, ...over,
+  })
+
+  test('its reports tell, a question as a question, and its hooks add nothing', () => {
+    world.focused = false
+    reporting.add('s-x')
+    const n = make()
+    poll(reported('s-x', '/code/lib', 'needs-you', { waitingFor: 'question', ask: 'answer: Do you prefer red or blue? (Red · Blue)' }))
+    expect(n.cards.getState().cards).toMatchObject([{ kind: 'question', message: 'answer: Do you prefer red or blue? (Red · Blue)' }])
+    // The hook's words would call the AskUserQuestion a permission, and chime again.
+    world.now += SOUND_GAP_MS
+    emit(ask('s-x', '/code/lib', 'Claude needs your permission to use AskUserQuestion'))
+    expect(n.cards.getState().cards).toMatchObject([{ kind: 'question' }])
+    expect([sounds, native.length]).toEqual([1, 1])
+
+    emit(prompt('s-x', '/code/lib', 'blue'))
+    poll(reported('s-x', '/code/lib', 'working'))
+    world.now += SOUND_GAP_MS
+    poll(reported('s-x', '/code/lib', 'needs-you', { waitingFor: 'permission', ask: 'Bash: npm test' }))
+    expect(n.cards.getState().cards).toMatchObject([{ kind: 'permission', message: 'Needs your permission: Bash: npm test' }])
+    poll(reported('s-x', '/code/lib', 'working'))
+    world.now += SOUND_GAP_MS
+    poll(reported('s-x', '/code/lib', 'done'))
+    emit(stop('s-x', '/code/lib'))
+    expect(n.cards.getState().cards).toMatchObject([{ kind: 'done' }])
+    expect([sounds, native.length]).toEqual([3, 3])
+  })
+
+  test('a reported error is told in its own words, not as a permission', () => {
+    world.focused = false
+    reporting.add('s-x')
+    const n = make()
+    poll(reported('s-x', '/code/lib', 'needs-you', { ask: 'API Error: 529 overloaded' }))
+    expect(n.cards.getState().cards).toMatchObject([{ kind: 'question', message: 'API Error: 529 overloaded' }])
+    expect(native).toEqual([['lib', 'API Error: 529 overloaded']])
+  })
+
+  test('a report replaces the card a poll made for the same ask, with its words', () => {
+    world.focused = false
+    const n = make()
+    poll({ sessionId: 's-x', cwd: '/code/lib', child: false, state: 'needs-you', waitingFor: 'permission', ask: null, at: 1 })
+    reporting.add('s-x')
+    poll(reported('s-x', '/code/lib', 'needs-you', { waitingFor: 'permission', ask: 'Bash: npm test' }))
+    expect(n.cards.getState().cards).toMatchObject([{ message: 'Needs your permission: Bash: npm test' }])
+    expect(native).toHaveLength(1)
+  })
+
+  test('its hooks still say which turns nobody started', () => {
+    world.focused = false
+    reporting.add('s-x')
+    const n = make()
+    emit(prompt('s-x', '/code/lib', REPORT))
+    poll(reported('s-x', '/code/lib', 'working'))
+    poll(reported('s-x', '/code/lib', 'done'))
+    emit(stop('s-x', '/code/lib'))
+    expect([n.cards.getState().cards, sounds, native]).toEqual([[], 0, []])
+  })
+
+  test('a session whose pane never reported is told by its hooks, as before', () => {
+    world.focused = false
+    reporting.add('s-other')
+    const n = make()
+    emit(ask('s-x', '/code/lib'))
+    expect(n.cards.getState().cards).toMatchObject([{ kind: 'permission', message: 'Claude needs your permission to use Bash' }])
+    emit(prompt('s-x', '/code/lib', 'yes'))
+    world.now += SOUND_GAP_MS
+    emit(stop('s-x', '/code/lib'))
+    expect(native).toEqual([
+      ['lib', 'Claude needs your permission to use Bash'],
+      ['lib', 'Claude finished its turn'],
+    ])
   })
 })

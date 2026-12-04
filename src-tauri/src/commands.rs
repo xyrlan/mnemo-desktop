@@ -1,4 +1,4 @@
-use crate::pty::{Event, PaneId, PtyInfo, PtyManager, Sink, SpawnOptions};
+use crate::pty::{Event, PaneId, PtyInfo, PtyManager, Report, Sink, SpawnOptions};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use tauri::ipc::{Channel, InvokeResponseBody, Response};
@@ -6,16 +6,31 @@ use tauri::{AppHandle, Emitter, State};
 
 pub struct PtyState(pub PtyManager);
 
+/// Every pane's report, to whichever page listens (`src/agents/reports.ts`).
+pub const STATUS_EVENT: &str = "pty://status";
+
 #[derive(Serialize, Clone)]
 struct ExitPayload {
     code: Option<i32>,
 }
 
-/// Output to `on_output`, the exit as `pty://exit/<id>`; `id` is read when the exit comes.
+#[derive(Serialize, Clone)]
+struct StatusPayload {
+    id: PaneId,
+    report: Option<Report>,
+}
+
+/// Output to `on_output`, the exit as `pty://exit/<id>`, what the program says of itself as
+/// `pty://status`; `id` is read when the exit or a report comes. A report needs the program to
+/// have started and been answered, so the slot is set by then.
 fn sink(app: AppHandle, id: Arc<Mutex<Option<PaneId>>>, on_output: Channel<InvokeResponseBody>) -> Sink {
     Box::new(move |e: Event| match e {
         Event::Output(bytes) => {
             let _ = on_output.send(InvokeResponseBody::Raw(bytes));
+        }
+        Event::Status(report) => {
+            let id = id.lock().unwrap().unwrap_or(0);
+            let _ = app.emit(STATUS_EVENT, StatusPayload { id, report });
         }
         Event::Exit(code) => {
             let id = id.lock().unwrap().unwrap_or(0);
