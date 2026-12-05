@@ -734,7 +734,7 @@ fn a_lost_microphone_is_opened_again_and_one_long_gone_is_waited_for() {
     r.voice.listen(Some(false)).unwrap();
     let after = tries.load(Ordering::SeqCst);
     std::thread::sleep(WAIT_EVERY * 3);
-    assert!(tries.load(Ordering::SeqCst) <= after + 1, "it stopped trying");
+    assert_eq!(tries.load(Ordering::SeqCst), after, "it stopped trying");
     assert_eq!(r.voice.listen(None), Ok(false));
     assert!(!lock(&r.events).iter().any(|e| matches!(e, Event::Note(_))));
     drop(r);
@@ -752,7 +752,7 @@ fn a_lost_microphone_is_opened_again_and_one_long_gone_is_waited_for() {
     r.voice.listen(Some(false)).unwrap();
     let after = tries.load(Ordering::SeqCst);
     std::thread::sleep(REOPEN_EVERY * 4);
-    assert!(tries.load(Ordering::SeqCst) <= after + 1, "it stopped trying");
+    assert_eq!(tries.load(Ordering::SeqCst), after, "it stopped trying: a try under way when it was turned off is done by then");
     assert_eq!(r.voice.listen(None), Ok(false));
     assert_eq!(errors(&r), 0);
     drop(r);
