@@ -642,9 +642,28 @@ impl JarvisVoice {
     /// with `None` only says whether it is on. Returns whether it is on.
     pub fn listen(self: &Arc<Self>, enabled: Option<bool>) -> Result<bool, String> {
         let mut hands = lock(&self.hands);
-        let Some(on) = enabled else {
-            return Ok(hands.is_some());
-        };
+        match enabled {
+            None => Ok(hands.is_some()),
+            Some(on) => self.turn(&mut hands, on),
+        }
+    }
+
+    /// `listen(Some(on))` for `lost`, which turns hands-free off and on again by itself: only if
+    /// no one has turned it since `era`, asked under the lock the turn holds. Asked before taking
+    /// the lock, someone who turned it off in between was undone by the next try, and its era
+    /// taken for the loop's own, so the tries went on (#583). None when someone has; else what the
+    /// turn returned, and the era it left.
+    fn turn_since(self: &Arc<Self>, era: u64, on: bool) -> Option<(Result<bool, String>, u64)> {
+        let mut hands = lock(&self.hands);
+        if self.era.load(Ordering::SeqCst) != era {
+            return None;
+        }
+        let turned = self.turn(&mut hands, on);
+        Some((turned, self.era.load(Ordering::SeqCst)))
+    }
+
+    /// `listen(Some(on))`, with its lock held.
+    fn turn(self: &Arc<Self>, hands: &mut Option<Hands>, on: bool) -> Result<bool, String> {
         if on == hands.is_some() {
             if !on {
                 // Off since its microphone was lost, perhaps (`lost`): turned off, it is not
@@ -693,7 +712,6 @@ impl JarvisVoice {
             })
             .map_err(|e| format!("jarvis voice: {e}"))?;
         *hands = Some(Hands { _recording: recording });
-        drop(hands);
         self.phases.update(|f| f.hands_free = true);
         log::info!("jarvis voice: hands-free on");
         let me = self.clone();
@@ -906,32 +924,29 @@ fn lost(voice: &Weak<JarvisVoice>, era: u64, why: &str) {
     let voice = voice.clone();
     // Off its own thread: this runs on the input's.
     std::thread::spawn(move || {
-        match voice.upgrade() {
-            Some(v) if v.era.load(Ordering::SeqCst) == era => {
-                let _ = v.listen(Some(false));
-            }
-            _ => return,
-        }
+        // From here on, the era this loop's own turns leave: any other is someone else's turn.
+        let mut era = match voice.upgrade().and_then(|v| v.turn_since(era, false)) {
+            Some((_, era)) => era,
+            None => return,
+        };
         log::warn!("jarvis voice: hands-free lost its microphone: {why}");
         for tried in 0.. {
             let waiting = tried >= REOPEN_TRIES;
-            let era = match voice.upgrade() {
+            match voice.upgrade() {
+                Some(v) if v.era.load(Ordering::SeqCst) != era => return,
                 Some(v) => {
                     if tried == REOPEN_TRIES {
                         log::warn!("jarvis voice: hands-free is waiting for a microphone, trying every {} s", WAIT_EVERY.as_secs_f32());
                         v.emit(Event::Error(format!("the microphone stopped: {why}. Hands-free is waiting for a microphone and listens again once one opens.")));
                     }
-                    v.era.load(Ordering::SeqCst)
                 }
                 None => return,
-            };
+            }
             std::thread::sleep(if waiting { WAIT_EVERY } else { REOPEN_EVERY });
             let Some(v) = voice.upgrade() else { return };
-            if v.era.load(Ordering::SeqCst) != era {
-                return;
-            }
-            match v.listen(Some(true)) {
-                Ok(_) => {
+            match v.turn_since(era, true) {
+                None => return,
+                Some((Ok(_), _)) => {
                     log::info!("jarvis voice: hands-free listens again");
                     if waiting {
                         v.emit(Event::Note("a microphone opened: hands-free listens again.".into()));
@@ -939,8 +954,14 @@ fn lost(voice: &Weak<JarvisVoice>, era: u64, why: &str) {
                     return;
                 }
                 // Every few seconds for as long as it waits: the log says it once, above.
-                Err(e) if waiting => log::debug!("jarvis voice: hands-free: {e}"),
-                Err(e) => log::info!("jarvis voice: hands-free: {e}"),
+                Some((Err(e), now)) => {
+                    era = now;
+                    if waiting {
+                        log::debug!("jarvis voice: hands-free: {e}")
+                    } else {
+                        log::info!("jarvis voice: hands-free: {e}")
+                    }
+                }
             }
         }
     });
@@ -1598,13 +1619,25 @@ mod tests {
         stopped: std::sync::atomic::AtomicUsize,
         busy: std::sync::atomic::AtomicUsize,
         most: std::sync::atomic::AtomicUsize,
+        /// A `Pace::Held` transcript goes on once this is set.
+        released: AtomicBool,
     }
 
-    /// Hears what `heard` says of a take's length. `slow`: each take takes half a second, unless
-    /// it is stopped first.
+    /// How long a `Scripted` transcript takes, unless it is stopped first.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Pace {
+        Quick,
+        /// Half a second.
+        Slow,
+        /// Until the test sets `Counts::released`: a test that means to stop a transcript under
+        /// way cannot count on stopping it within any time, on a loaded runner (#583).
+        Held,
+    }
+
+    /// Hears what `heard` says of a take's length, at `pace`.
     struct Scripted {
         heard: fn(usize) -> String,
-        slow: bool,
+        pace: Pace,
         counts: Arc<Counts>,
     }
 
@@ -1618,12 +1651,22 @@ mod tests {
             c.calls.fetch_add(1, Ordering::SeqCst);
             let busy = c.busy.fetch_add(1, Ordering::SeqCst) + 1;
             c.most.fetch_max(busy, Ordering::SeqCst);
-            let deadline = std::time::Instant::now() + Duration::from_millis(if self.slow { 500 } else { 0 });
+            // Held, only so long that a broken hold fails the test rather than hanging it.
+            let ms = match self.pace {
+                Pace::Quick => 0,
+                Pace::Slow => 500,
+                Pace::Held => 30_000,
+            };
+            let deadline = std::time::Instant::now() + Duration::from_millis(ms);
             let mut heard = self.hear(take);
             while std::time::Instant::now() < deadline {
                 if stop.load(Ordering::SeqCst) {
                     c.stopped.fetch_add(1, Ordering::SeqCst);
                     heard = Err("whisper: aborted".into());
+                    break;
+                }
+                // After the stop: one stopped and then released was stopped.
+                if self.pace == Pace::Held && c.released.load(Ordering::SeqCst) {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(1));
@@ -1641,7 +1684,7 @@ mod tests {
         }
     }
 
-    fn scripted(slow: bool) -> (Arc<JarvisVoice>, Arc<Mutex<Vec<Event>>>, Arc<Counts>) {
+    fn scripted(pace: Pace) -> (Arc<JarvisVoice>, Arc<Mutex<Vec<Event>>>, Arc<Counts>) {
         let events = Arc::new(Mutex::new(vec![]));
         let into = events.clone();
         let counts = Arc::new(Counts::default());
@@ -1651,7 +1694,7 @@ mod tests {
             4_000..=5_999 => "E o CI?".to_string(),
             _ => "E o CI do desktop?".to_string(),
         };
-        let backend = Scripted { heard, slow, counts: counts.clone() };
+        let backend = Scripted { heard, pace, counts: counts.clone() };
         let voice = Arc::new(JarvisVoice::new(Box::new(backend), Arc::new(move |e| lock(&into).push(e))).mic(mic));
         voice.phases.update(|f| f.hands_free = true);
         (voice, events, counts)
@@ -1672,7 +1715,7 @@ mod tests {
 
     #[test]
     fn a_take_that_went_on_past_its_pause_is_heard_once_whole() {
-        let (voice, events, counts) = scripted(true);
+        let (voice, events, counts) = scripted(Pace::Held);
         let wired = Wired { voice: voice.clone(), era: voice.era.load(Ordering::SeqCst) };
         use wake::Host;
         // The name, a breath, and the request, in front of the editor.
@@ -1686,6 +1729,7 @@ mod tests {
         assert_eq!(said(&events).last(), Some(&Event::Phase(VoicePhase::Listening)), "listening again");
         wired.ended(vec![0.1; 3_000], 16_000, HeardVia::Wake, 1);
         wired.settled();
+        counts.released.store(true, Ordering::SeqCst);
         transcribed(&voice);
         assert!(!wired.now().pending);
         let heard: Vec<Heard> = said(&events).into_iter().filter_map(|e| if let Event::Heard(h) = e { Some(h) } else { None }).collect();
@@ -1697,7 +1741,7 @@ mod tests {
         assert!(!lock(&voice.phases.flags).waiting, "a request, not the name alone");
 
         // A transcript done before the take went on is not used either; the whole take's is.
-        let (voice, events, counts) = scripted(false);
+        let (voice, events, counts) = scripted(Pace::Quick);
         voice.ended(vec![0.1; 5_000], 16_000, HeardVia::Follow, 0);
         begun(&counts, 1);
         while counts.busy.load(Ordering::SeqCst) > 0 {
@@ -1713,7 +1757,7 @@ mod tests {
     #[test]
     fn hands_free_takes_are_transcribed_one_at_a_time() {
         // The name alone, and the request said while it is transcribed.
-        let (voice, events, counts) = scripted(true);
+        let (voice, events, counts) = scripted(Pace::Slow);
         voice.ended(vec![0.1; 1_000], 16_000, HeardVia::Wake, 1);
         voice.settled();
         voice.ended(vec![0.1; 5_000], 16_000, HeardVia::Follow, 0);
@@ -1723,7 +1767,7 @@ mod tests {
         assert_eq!(counts.most.load(Ordering::SeqCst), 1, "never two at once");
 
         // A take that goes on while its transcript waits its turn is never begun.
-        let (voice, events, counts) = scripted(true);
+        let (voice, events, counts) = scripted(Pace::Slow);
         voice.ended(vec![0.1; 5_000], 16_000, HeardVia::Follow, 0);
         voice.settled();
         begun(&counts, 1);
@@ -1741,7 +1785,7 @@ mod tests {
         // Turned off, or off again after its microphone was lost: nothing more can join the take,
         // and it is heard at once.
         for was_on in [true, false] {
-            let (voice, events, _) = scripted(false);
+            let (voice, events, _) = scripted(Pace::Quick);
             if was_on {
                 voice.listen(Some(true)).unwrap();
             }
@@ -1757,7 +1801,7 @@ mod tests {
         }
 
         // Its join out, a transcript already made is heard at once: the join adds nothing to it.
-        let (voice, events, _) = scripted(false);
+        let (voice, events, _) = scripted(Pace::Quick);
         voice.ended(vec![0.1; 3_000], 16_000, HeardVia::Wake, 1);
         std::thread::sleep(Duration::from_millis(150));
         let settled = std::time::Instant::now();
@@ -1770,7 +1814,7 @@ mod tests {
     #[test]
     fn a_transcript_that_reads_whole_tells_the_ears_and_the_name_alone_does_not() {
         use wake::Host;
-        let (voice, events, counts) = scripted(false);
+        let (voice, events, counts) = scripted(Pace::Quick);
         let wired = Wired { voice: voice.clone(), era: voice.era.load(Ordering::SeqCst) };
         let whole = |n: usize| {
             begun(&counts, n);
