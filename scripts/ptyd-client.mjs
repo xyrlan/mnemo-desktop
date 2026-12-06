@@ -122,7 +122,7 @@ async function connect(socket, waitMs) {
         last = e.message
       }
     }
-    if (Date.now() > deadline) fail(`no daemon answered at ${socket}: ${last}`)
+    if (Date.now() > deadline) throw new Error(`no daemon answered at ${socket}: ${last}`)
     await sleep(250)
   }
 }
@@ -191,14 +191,16 @@ async function check(socket, statePath) {
   if (!alive(was.daemon)) problems.push(`daemon ${was.daemon} is no longer running`)
   if (!alive(was.shell)) problems.push(`shell ${was.shell} of terminal ${was.pane} is no longer running`)
   if (!alive(was.ping)) problems.push(`ping ${was.ping} in terminal ${was.pane} is no longer running`)
-  if (existsSync(socket)) {
+  try {
     const { conn, hello } = await connect(socket, 10_000)
     if (hello.pid !== was.daemon) problems.push(`another daemon answers: pid ${hello.pid}, version ${hello.version}`)
     const info = (await conn.call({ op: 'list' })).find((i) => i.id === was.pane)
     if (!info) problems.push(`the daemon holds no terminal ${was.pane}`)
     else if (!info.alive || info.pid !== was.shell) problems.push(`terminal ${was.pane} is ${JSON.stringify(info)}, not shell ${was.shell} running`)
     conn.close()
-  } else problems.push(`no socket at ${socket}`)
+  } catch (e) {
+    problems.push(e.message)
+  }
   if (problems.length) fail(`after the update:\n  ${problems.join('\n  ')}`)
   console.log(`ptyd-client: after the update, daemon ${was.daemon} still holds terminal ${was.pane}: shell ${was.shell} and ping ${was.ping} running`)
 }
@@ -212,7 +214,8 @@ async function stop(socket) {
 
 const [cmd, socket, statePath] = process.argv.slice(2)
 if (process.platform !== 'win32') fail('Windows only')
-if (cmd === 'open' && socket && statePath) await open(socket, statePath)
-else if (cmd === 'check' && socket && statePath) await check(socket, statePath)
-else if (cmd === 'stop' && socket) await stop(socket)
+const run = (f) => f().catch((e) => fail(e.message))
+if (cmd === 'open' && socket && statePath) await run(() => open(socket, statePath))
+else if (cmd === 'check' && socket && statePath) await run(() => check(socket, statePath))
+else if (cmd === 'stop' && socket) await run(() => stop(socket))
 else fail('usage: ptyd-client.mjs open|check <socket> <state.json> | stop <socket>')
