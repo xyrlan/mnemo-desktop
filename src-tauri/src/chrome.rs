@@ -1161,9 +1161,9 @@ mod tests {
     #[test]
     fn a_program_a_real_shell_runs_is_found_under_it_and_refused_once_it_exits() {
         use crate::procs::testing::{end, eventually, shell, started_by};
-        let sh = shell();
+        let mut sh = shell();
         let pane = sh.id();
-        let agents: HashMap<u32, (String, u64)> = started_by(pane).into_iter().map(|pid| (pid, ("live".to_string(), 0))).collect();
+        let agents: HashMap<u32, (String, u64)> = started_by(&mut sh).into_iter().map(|pid| (pid, ("live".to_string(), 0))).collect();
         let pids: Vec<u32> = agents.keys().copied().collect();
         assert_eq!(session_below(pane, &agents, children_of().unwrap()).as_deref(), Some("live"));
         assert_eq!(session_below(std::process::id(), &agents, children_of().unwrap()).as_deref(), Some("live"), "two levels down");

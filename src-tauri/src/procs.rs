@@ -354,27 +354,39 @@ pub(crate) mod testing {
         cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
     }
 
-    /// A shell that runs one such program and waits for it, as a pane's shell runs `claude`.
+    /// A shell that runs one such program and waits for it, as a pane's shell runs `claude`. On
+    /// Windows the program says `up` on the shell's output once it runs (`started_by`).
     pub fn shell() -> Child {
         #[cfg(windows)]
         let mut cmd = {
             let mut c = crate::proc::command("cmd");
-            c.args(["/C", &format!("{} {}", powershell(), SLEEP.join(" "))]);
+            let [no_profile, no_input, command, sleep @ ..] = SLEEP;
+            c.args(["/C", &format!("{} {no_profile} {no_input} {command} Write-Output up; {}", powershell(), sleep.join(" "))]);
+            c.stdout(Stdio::piped());
             c
         };
         #[cfg(not(windows))]
         let mut cmd = {
             let mut c = crate::proc::command("sh");
             c.args(["-c", "sleep 30; true"]);
+            c.stdout(Stdio::null());
             c
         };
-        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+        cmd.stdin(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
     }
 
     /// What `shell` has started, once it has started something and is still running it a moment
     /// later. On Windows that can be more than the program: a console program with no console to
     /// inherit is given a `conhost.exe`.
-    pub fn started_by(shell: u32) -> Vec<u32> {
+    ///
+    /// On Windows, only once the program has said it runs. Listed among the shell's children is
+    /// not yet running: on a loaded runner PowerShell was there while it had not yet joined the
+    /// console, the `conhost.exe` that `cmd` had at once was the only other child, and killing
+    /// `cmd` then ended that console and PowerShell with it (0xC000010A, #583).
+    pub fn started_by(shell: &mut Child) -> Vec<u32> {
+        #[cfg(windows)]
+        said_up(shell);
+        let shell = shell.id();
         let deadline = Instant::now() + Duration::from_secs(20);
         let children = || super::table().unwrap().children(&[shell]);
         loop {
@@ -388,6 +400,22 @@ pub(crate) mod testing {
             assert!(Instant::now() < deadline, "{shell} runs nothing (alive: {})", super::alive(shell));
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// Until `shell`'s program says `up` on its output.
+    #[cfg(windows)]
+    fn said_up(shell: &mut Child) {
+        use std::io::BufRead;
+        let out = shell.stdout.take().expect("a `shell()`, whose output is piped");
+        let (tx, rx) = std::sync::mpsc::channel();
+        // Read off this thread, so a program that never says it fails the test, not hangs it.
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let _ = std::io::BufReader::new(out).read_line(&mut line);
+            let _ = tx.send(line);
+        });
+        let line = rx.recv_timeout(Duration::from_secs(20)).expect("the shell's program never said it runs");
+        assert_eq!(line.trim(), "up", "the shell's program said");
     }
 
     /// Waits for `gone` to say so: a process told to end takes a moment to leave the table.
@@ -469,9 +497,9 @@ mod tests {
 
     #[test]
     fn children_are_asked_of_several_parents_at_once() {
-        let (a, b) = (shell(), shell());
-        started_by(a.id());
-        started_by(b.id());
+        let (mut a, mut b) = (shell(), shell());
+        started_by(&mut a);
+        started_by(&mut b);
         let table = table().unwrap();
         let sorted = |mut pids: Vec<u32>| {
             pids.sort();
@@ -549,7 +577,7 @@ mod tests {
     fn what_outlives_its_shell_is_not_the_child_of_a_later_process_given_the_shells_pid() {
         let mut sh = shell();
         let dead = sh.id();
-        let orphans = started_by(dead);
+        let orphans = started_by(&mut sh);
         // The shell alone, not what it started. `sh` stays held, so Windows cannot really give
         // its pid to anything while this runs.
         sh.kill().unwrap();
