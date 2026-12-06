@@ -152,9 +152,9 @@ The app serves the Claude Code sessions it hosts an MCP server named `desktop`, 
 
 - `desktop_list_panes`: the terminals the app holds, in the order they were opened (sessions, shells, commands), then the ones it runs that it does not show, each with the pane to read, its kind, label, cwd, Claude session and whether it is the one on stage.
 - `desktop_terminal_read(pane, lines)`: the last `lines` (default 100) of any of them, scrollback included, shown or not.
-- `desktop_app_snapshot`: a screenshot of the app's own window (macOS and Linux).
+- `desktop_app_snapshot`: a screenshot of the app's own window.
 
-What works where: on macOS and Linux, every tool. On Windows, the sessions and their terminals (`desktop_list_panes`, `desktop_terminal_read`); the snapshot is not served there yet, so it is not listed.
+What works where: every tool, on macOS, Linux and Windows. On Windows the snapshot sees the window even when other windows cover it, terminals included, but not while it is minimized: it says so, and works again once the window is restored.
 
 The server is a second binary, `mnemo-desktop-mcp`, that Claude Code starts over stdio; it relays each call to the running app over `~/.mnemo-desktop/mcp.sock` (owner-only). On macOS and Linux that is a Unix socket. On Windows it is a named pipe, and `mcp.sock` is a one-line file naming it: the pipe is made for your account alone (it is its owner and its only access entry, and remote clients are refused), and the binary speaks only to a pipe your account owns. The agent hooks reach the app the same way, over `agent-hooks.sock`. On start the app links the binary of the build you launched to `~/.mnemo-desktop/bin/mnemo-desktop-mcp` (on Windows it copies it there, as `mnemo-desktop-mcp.exe`), writes `~/.mnemo-desktop/mcp.json`, and, if your Claude config has no user-scope server named `desktop`, runs the one-time equivalent of:
 
