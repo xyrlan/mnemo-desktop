@@ -37,7 +37,9 @@ function run(shell, line, paneDir = PANE_DIR) {
     // Windows' own directories and nothing else: a CI runner has Git's `env.exe` on its PATH,
     // which a Windows machine as installed does not.
     const sys = process.env.SystemRoot ?? 'C:\\Windows'
-    for (const k of Object.keys(env)) if (k.toUpperCase() === VAR || k.toUpperCase() === 'PATH') delete env[k]
+    // What the stand-in records starts unset, as on a plain runner: a pane of the app itself sets
+    // `MNEMO_AGENT` (and a Grok pane `GROK_HOME`), which would reach every call it records (#590).
+    for (const k of Object.keys(env)) if ([VAR, 'MNEMO_AGENT', 'GROK_HOME', 'PATH'].includes(k.toUpperCase())) delete env[k]
     env.Path = [bin, `${sys}\\System32`, sys, `${sys}\\System32\\WindowsPowerShell\\v1.0`].join(';')
     if (paneDir !== null) env[VAR] = paneDir
     const [program, args] = shell === 'cmd' ? [process.env.COMSPEC ?? 'cmd.exe', ['/d', '/q']] : ['powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '-']]
