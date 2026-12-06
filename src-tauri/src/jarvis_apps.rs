@@ -211,6 +211,21 @@ pub async fn jarvis_open_in_browser(project: String, page: String, number: Optio
     .await
 }
 
+/// `owner/name` of the GitHub repo `root`'s origin names: the repo a terminal's bare `#N`
+/// belongs to (#594). None when `root` is not an absolute path, has no origin, or its origin
+/// is not on GitHub: the terminal then links no `#N` rather than guess.
+#[tauri::command]
+pub async fn github_repo_of(root: String) -> Result<Option<String>, String> {
+    blocking(move || Ok(repo_of(&root))).await
+}
+
+fn repo_of(root: &str) -> Option<String> {
+    if !Path::new(root).is_absolute() {
+        return None;
+    }
+    github_repo(&origin(root).ok()?)
+}
+
 /// Opens a web address in the default browser: http and https only.
 #[tauri::command]
 pub async fn jarvis_open_url(url: String) -> Result<(), String> {
@@ -238,6 +253,23 @@ mod tests {
 
     fn home() -> PathBuf {
         if cfg!(windows) { PathBuf::from(r"C:\Users\you") } else { PathBuf::from("/Users/you") }
+    }
+
+    #[test]
+    fn a_folder_s_github_repo_is_its_origin_s_and_none_without_one() {
+        let dir = std::env::temp_dir().join(format!("mnemo-repo-of-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| assert!(crate::proc::command("git").arg("-C").arg(&dir).args(args).status().unwrap().success());
+        git(&["init", "-q"]);
+        let root = dir.to_string_lossy().to_string();
+        assert_eq!(repo_of(&root), None, "no origin");
+        git(&["remote", "add", "origin", "git@github.com:octo/widgets.git"]);
+        assert_eq!(repo_of(&root).as_deref(), Some("octo/widgets"));
+        git(&["remote", "set-url", "origin", "https://gitlab.com/octo/widgets.git"]);
+        assert_eq!(repo_of(&root), None, "not on GitHub");
+        assert_eq!(repo_of("relative/path"), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

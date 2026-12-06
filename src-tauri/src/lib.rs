@@ -426,6 +426,7 @@ pub fn run() {
             jarvis_apps::jarvis_open_app,
             jarvis_apps::jarvis_open_in_browser,
             jarvis_apps::jarvis_open_url,
+            jarvis_apps::github_repo_of,
 
             // -- jarvis orb commands --
             jarvis_orb::jarvis_orb,
