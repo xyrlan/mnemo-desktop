@@ -24,6 +24,22 @@ const BAND_OF: Record<Attention, Band> = { need: 0, stalled: 0, ready: 0, done: 
 /** A family's band: where its most urgent member puts it. */
 export const bandOf = (world: World, root: Session): Band => BAND_OF[ATTENTION_ORDER[urgency(world, root)] ?? 'ended']
 
+/** Whether a family put away (`aside.ts`) comes back to its band: it needs the maintainer (its
+ *  band is Waiting for you or Done: `need`, `stalled`, `ready`, or a turn that ended unseen), its
+ *  root is on stage (`stage`), or it ended. A family that works, or whose turn he has seen,
+ *  stays away. */
+export function comesBack(world: World, root: Session, stage: Session | null): boolean {
+  const band = bandOf(world, root)
+  return band <= 1 || band === 4 || root === stage
+}
+
+/** The roots of `list` that are put away now: in `aside` and not come back. */
+export function awayIn(world: World, list: readonly Session[], aside: ReadonlySet<string> | undefined, here: Session | null = null): Session[] {
+  if (!aside?.size) return []
+  const stage = here ? rootOf(world, here) : null
+  return list.filter((r) => aside.has(r.id) && !comesBack(world, r, stage))
+}
+
 /** The roots in the order the roster lists them. By project, the projects come as the world
  *  has them (most sessions first), a session with no project last, and attention orders the
  *  roots inside each. */
@@ -35,11 +51,23 @@ export function rootsIn(world: World, group: Group): Session[] {
   return list.sort((a, b) => at(a) - at(b) || String(a.project).localeCompare(String(b.project)))
 }
 
+/** What decides which families are put away: the roots put away (`aside`), whether their line
+ *  is open (`open`), and the session on stage (`here`), which brings its own back. */
+export interface Away {
+  aside?: ReadonlySet<string>
+  open?: boolean
+  here?: Session | null
+}
+
 /** Every session the roster shows, top to bottom: each root, then its children. By attention
- *  it is `rosterOrder`. */
-export function shownOrder(world: World, group: Group = 'attention'): Session[] {
-  if (group === 'attention') return rosterOrder(world)
-  return rootsIn(world, group).flatMap((r) => [r, ...childrenOf(world, r)])
+ *  and with nothing put away it is `rosterOrder`. The families put away come last, and only
+ *  while their line is open. */
+export function shownOrder(world: World, group: Group = 'attention', { aside, open = false, here = null }: Away = {}): Session[] {
+  const list = rootsIn(world, group)
+  const away = awayIn(world, list, aside, here)
+  if (group === 'attention' && !away.length) return rosterOrder(world)
+  const roots = [...list.filter((r) => !away.includes(r)), ...(open ? away : [])]
+  return roots.flatMap((r) => [r, ...childrenOf(world, r)])
 }
 
 const marks = new WeakMap<World, Map<string, string>>()
@@ -110,8 +138,11 @@ export type Block =
    *  `waiting` is what waits in the whole fleet, on the first band only. */
   | { kind: 'band'; key: string; label: string; mark: string | null; band: Band | null; count: number; waiting: number; project?: string }
   /** A root, whole. `tight`: on two rows. `kids`: the children drawn under it. `hidden`: its
-   *  ended children kept behind their count. `on`: its family is on stage. */
-  | { kind: 'entry'; root: Session; band: Band; on: boolean; tight: boolean; kids: Session[]; hidden: number }
+   *  ended children kept behind their count. `on`: its family is on stage. `away`: it is put
+   *  away, drawn under the open line of those. */
+  | { kind: 'entry'; root: Session; band: Band; on: boolean; tight: boolean; kids: Session[]; hidden: number; away?: boolean }
+  /** The families put away, on one line that opens them. */
+  | { kind: 'aside'; roots: Session[]; open: boolean }
   /** An ended root, on one line. */
   | { kind: 'fold'; root: Session }
   /** Several ended roots, on one line between them. */
@@ -124,11 +155,17 @@ export interface PlanOptions {
   density?: Density
   /** Roots given their third row back, by id. */
   roomy?: ReadonlySet<string>
+  /** The roots put away, by id (`aside.ts`). */
+  aside?: ReadonlySet<string>
+  /** The line of the families put away is open. */
+  asideOpen?: boolean
 }
 
 /** The roster, top to bottom, as blocks. */
-export function plan(world: World, { here = null, group = 'attention', density = 0, roomy }: PlanOptions = {}): Block[] {
-  const list = rootsIn(world, group)
+export function plan(world: World, { here = null, group = 'attention', density = 0, roomy, aside, asideOpen = false }: PlanOptions = {}): Block[] {
+  const all = rootsIn(world, group)
+  const away = awayIn(world, all, aside, here)
+  const list = away.length ? all.filter((r) => !away.includes(r)) : all
   const band = new Map(list.map((r) => [r.id, bandOf(world, r)]))
   const stage = here ? rootOf(world, here) : null
   const marksOf = projectMarks(world)
@@ -155,10 +192,19 @@ export function plan(world: World, { here = null, group = 'attention', density =
       out.push({ kind: 'fold', root })
       continue
     }
-    const all = childrenOf(world, root)
-    const kids = all.filter((c) => (on && density < 3) || c === here || c.state !== 'ended' || pendingOf(world, c.id).length > 0)
-    const tight = !on && !roomy?.has(root.id) && (density >= 2 || (density >= 1 && b === 3))
-    out.push({ kind: 'entry', root, band: b, on, tight, kids, hidden: all.length - kids.length })
+    out.push(entryOf(world, root, b, on, here, density, !on && !roomy?.has(root.id) && (density >= 2 || (density >= 1 && b === 3))))
+  }
+  // Put away, they are one line after every band; open, it lists them, each on two rows unless
+  // given its third back.
+  if (away.length) {
+    out.push({ kind: 'aside', roots: away, open: asideOpen })
+    if (asideOpen) for (const root of away) out.push({ ...entryOf(world, root, bandOf(world, root), false, here, density, !roomy?.has(root.id)), away: true })
   }
   return out
+}
+
+function entryOf(world: World, root: Session, band: Band, on: boolean, here: Session | null, density: Density, tight: boolean): Extract<Block, { kind: 'entry' }> {
+  const all = childrenOf(world, root)
+  const kids = all.filter((c) => (on && density < 3) || c === here || c.state !== 'ended' || pendingOf(world, c.id).length > 0)
+  return { kind: 'entry', root, band, on, tight, kids, hidden: all.length - kids.length }
 }

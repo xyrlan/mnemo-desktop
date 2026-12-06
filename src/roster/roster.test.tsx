@@ -5,6 +5,7 @@ import { actions, setActions } from '../world/actions'
 import { HOME, go, routeStore } from '../world/route'
 import { sampleActions, sampleWorld } from '../world/sample'
 import { EMPTY, rosterOrder, worldStore } from '../world/store'
+import { asideStore } from './aside'
 import type { Pending, Session, World } from '../world/types'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -63,6 +64,7 @@ afterEach(async () => {
   host.remove()
   undo()
   worldStore.setState({ world: EMPTY, ready: false })
+  asideStore.setState({ ids: new Set(), open: false })
   unlayout()
 })
 
@@ -515,5 +517,44 @@ describe('a peek from the roster', () => {
     // A plain click still puts it on stage, and closes the peek.
     click(rowOf(child))
     expect(route()).toMatchObject({ session: child.id, peek: null })
+  })
+})
+
+describe('families put away', () => {
+  const putAway = async (...titles: string[]) => act(async () => asideStore.setState({ ids: new Set(titles.map((t) => titled(t).id)) }))
+  const line = () => $<HTMLButtonElement>('.roster-aside-line')
+
+  test('leave their bands for one line after them, which opens and closes them', async () => {
+    expect(line()).toBeNull()
+    await putAway('Why is the bundle', 'Dark theme contrast')
+    expect(headings()).toEqual([expect.stringMatching(/^Waiting for you5/), 'Your turn4'])
+    expect(line().textContent).toMatch(/^Put away2/)
+    expect(line().getAttribute('aria-expanded')).toBe('false')
+    expect(rowOf(titled('Why is the bundle'))).toBeNull()
+    // still counted among the sessions: they run
+    expect($('.roster-head').textContent).toContain('Sessions9')
+    // the line is the last thing of the sessions' list
+    const ents = $$('.roster-ent, .roster-aside')
+    expect(ents[ents.length - 1]).toBe(line().parentElement)
+
+    await click(line())
+    expect(line().getAttribute('aria-expanded')).toBe('true')
+    const row = rowOf(titled('Why is the bundle'))
+    expect(row.closest('.roster-ent')?.hasAttribute('data-away')).toBe(true)
+    expect(shown().slice(-2)).toEqual([titled('Why is the bundle').id, titled('Dark theme contrast').id])
+    expect(rosterShown().slice(-2).map((s) => s.id)).toEqual(shown().slice(-2))
+
+    await click(line())
+    expect(rowOf(titled('Why is the bundle'))).toBeNull()
+    expect(rosterShown().map((s) => s.id)).not.toContain(titled('Why is the bundle').id)
+  })
+
+  test('chosen under the open line, one is put on stage and is back in its band', async () => {
+    await putAway('Why is the bundle')
+    await click(line())
+    await click(rowOf(titled('Why is the bundle')))
+    expect(route().session).toBe(titled('Why is the bundle').id)
+    expect(line()).toBeNull()
+    expect(headings()).toContain('Working1')
   })
 })

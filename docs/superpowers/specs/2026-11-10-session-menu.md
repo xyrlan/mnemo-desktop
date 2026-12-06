@@ -33,6 +33,7 @@ For a session, in this order, each only when it applies:
 | Resume here | an ended session the maintainer talked to | `actions().open` |
 | Stop | a child that runs | `actions().stop`, asked once in the menu |
 | Message… | a child that runs | a line typed in the menu, `actions().message` |
+| Put away · Bring back | a root whose family has not ended; switched off while it is on stage or needs you | its family leaves the roster's bands for the line of those put away, or comes back (`src/roster/aside.ts`) |
 | Changes | it has a folder | the Changes panel for it |
 | Open pull request | it has one | `actions().external` |
 | Merge | its pull request is open and its checks are green | its merge card's first choice, asked once |

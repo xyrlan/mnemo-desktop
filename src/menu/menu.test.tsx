@@ -96,7 +96,7 @@ describe('opening it', () => {
     await open(titled('Why is the bundle'))
     expect(menu()?.querySelector('.menu-title')?.textContent).toBe('Why is the bundle 40% bigger')
     expect(menu()?.querySelector('.menu-sub')?.textContent).toContain('lumen-web')
-    expect(rows()).toEqual(['open', 'close', 'changes', 'new-session', 'new-shell', 'copy', 'folder'])
+    expect(rows()).toEqual(['open', 'close', 'away', 'changes', 'new-session', 'new-shell', 'copy', 'folder'])
   })
 
   test('it changes neither the selection nor the stage', async () => {

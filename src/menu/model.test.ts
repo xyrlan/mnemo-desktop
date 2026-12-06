@@ -1,5 +1,7 @@
 import type { Hosted } from '../runtime'
 import { sampleWorld } from '../world/sample'
+import { asideStore } from '../roster/aside'
+import { routeStore } from '../world/route'
 import { pendingOf } from '../world/store'
 import type { Pending, Project, PullRequest, Session, World } from '../world/types'
 import { edgeItem, keyOf, letterItem, menuOf, mergeBlock, projectItems, projectOf, pullOf, sessionItems, stepItem, targetFrom, terminalItems, type Item } from './model'
@@ -22,7 +24,7 @@ const item = (items: Item[], id: string) => items.find((i) => i.id === id)
 describe('a session’s menu', () => {
   test('a session the app hosts: what the spec lists, in its order, and nothing that does not apply', () => {
     const s = titled('Why is the bundle')
-    expect(ids(sessionItems(sample, s))).toEqual(['open', 'close', 'changes', 'new-session', 'new-shell', 'copy', 'folder'])
+    expect(ids(sessionItems(sample, s))).toEqual(['open', 'close', 'away', 'changes', 'new-session', 'new-shell', 'copy', 'folder'])
   })
 
   test('a child that runs and waits: Answer…, Stop and Message…, and no Close (the app does not host it)', () => {
@@ -155,7 +157,7 @@ describe('a session’s menu', () => {
     const s = titled('Why is the bundle')
     expect(item(sessionItems(sample, s), 'copy')?.parts?.map((p) => p.id)).toEqual(['id', 'resume', 'folder'])
     expect(item(sessionItems(sample, { ...s, agent: 'grok' }), 'copy')?.parts?.map((p) => p.id)).toEqual(['id', 'folder'])
-    expect(ids(sessionItems(sample, { ...s, agent: 'grok', cwd: null, root: null }))).toEqual(['open', 'close', 'copy'])
+    expect(ids(sessionItems(sample, { ...s, agent: 'grok', cwd: null, root: null }))).toEqual(['open', 'close', 'away', 'copy'])
   })
 
   test('the parts of the menu come in one run each, so a hairline can stand between them', () => {
@@ -164,6 +166,40 @@ describe('a session’s menu', () => {
       const runs = groups.filter((g, i) => g !== groups[i - 1])
       expect(new Set(runs).size).toBe(runs.length)
     }
+  })
+
+  describe('Put away and Bring back', () => {
+    const route = routeStore.getState().route
+    afterEach(() => {
+      asideStore.setState({ ids: new Set(), open: false })
+      routeStore.setState({ route })
+    })
+
+    test('a root puts its family away, and one put away is brought back', () => {
+      const s = titled('Why is the bundle')
+      const away = item(sessionItems(sample, s), 'away')
+      expect([away?.label, away?.off, away?.group]).toEqual(['Put away', undefined, 'end'])
+      away?.run({})
+      expect(asideStore.getState().ids.has(s.id)).toBe(true)
+      const items = sessionItems(sample, s)
+      expect(ids(items)).not.toContain('away')
+      item(items, 'back')?.run({})
+      expect(asideStore.getState().ids.has(s.id)).toBe(false)
+    })
+
+    test('is switched off while it would come back at once: it needs you, or it is on stage', () => {
+      expect(item(sessionItems(sample, titled('Optimistic updates')), 'away')?.off).toBe('it needs you')
+      const s = titled('Why is the bundle')
+      routeStore.setState({ route: { ...route, view: 'console', session: s.id } })
+      expect(item(sessionItems(sample, s), 'away')?.off).toBe('it is on stage')
+    })
+
+    test('is on roots only, and not on a family that ended', () => {
+      expect(ids(sessionItems(sample, titled('Webhook signature check')))).not.toContain('away')
+      const s = titled('Notes for the 2.5')
+      const ended = withSession(s.id, { state: 'ended', live: false, hosted: false })
+      expect(ids(sessionItems(ended, titled('Notes for the 2.5', ended)))).not.toContain('away')
+    })
   })
 })
 
