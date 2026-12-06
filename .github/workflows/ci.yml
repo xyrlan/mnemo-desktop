@@ -153,3 +153,38 @@ jobs:
         if: runner.os != 'Linux'
         shell: bash
         run: MNEMO_DESKTOP_SMOKE=snapshot src-tauri/target/release/mnemo-desktop
+      # An update over a running app keeps its terminals (#595): the daemon runs on from its copy
+      # (src/pty/stage.rs), and the new app speaks to the old one's daemon. A is the build before
+      # this change: the PR's base, or on main the commit before the push. It is built here, in
+      # place, after every other step that runs the release build (B): the same folder and target
+      # keep the vendored whisper's build, so only the app crate, the page and the installer are
+      # built again. A PR that changes none of what goes into the app's Rust side or its installer,
+      # nor the check, skips it; a push to main always runs it.
+      - name: update over a running app (build the app before this change)
+        id: before
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          kept="$RUNNER_TEMP/update"
+          mkdir -p "$kept"
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe "$kept/b-setup.exe"
+          cp src-tauri/target/release/mnemo-desktop.exe "$kept/b.exe"
+          git fetch --no-tags --depth 1 origin "$BASE"
+          paths=(src-tauri package.json pnpm-lock.yaml .github/workflows/ci.yml scripts/ptyd-client.mjs scripts/upgrade-keeps-terminals.sh)
+          if [ "${{ github.event_name }}" = pull_request ] && git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}"; then
+            echo "this change touches none of ${paths[*]}: no update check"
+            exit 0
+          fi
+          head="$(git rev-parse HEAD)"
+          git checkout --force --detach FETCH_HEAD
+          pnpm install --frozen-lockfile
+          pnpm tauri build --ci
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe "$kept/a-setup.exe"
+          git checkout --force --detach "$head"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+      - name: update over a running app keeps its terminals
+        if: runner.os == 'Windows' && steps.before.outputs.run == 'true'
+        shell: bash
+        run: bash scripts/upgrade-keeps-terminals.sh "$RUNNER_TEMP/update/a-setup.exe" "$RUNNER_TEMP/update/b-setup.exe" "$RUNNER_TEMP/update/b.exe"

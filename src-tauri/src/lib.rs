@@ -161,6 +161,9 @@ pub mod jarvis_orb;
 // -- jarvis research (src/jarvis_research.rs): the web, at two speeds (#503) --
 pub mod jarvis_research;
 
+// -- upgrade smoke (src/upgrade_smoke.rs): a terminal kept across an update, used by the new app (#595) --
+pub mod upgrade_smoke;
+
 // -- test helpers (src/testutil.rs) --
 #[cfg(test)]
 mod testutil;
@@ -445,6 +448,8 @@ pub fn run() {
             match std::env::var_os("MNEMO_DESKTOP_SMOKE") {
                 // A picture of the window instead of the shell (mcp.rs).
                 Some(v) if v == "snapshot" => mcp::smoke_snapshot(app.handle().clone()),
+                // A terminal the app before an update left running (upgrade_smoke.rs).
+                Some(v) if v == "reattach" => upgrade_smoke::run(app.handle().clone()),
                 Some(_) => run_smoke(app)?,
                 None => {}
             }
