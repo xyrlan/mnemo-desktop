@@ -170,7 +170,7 @@ jobs:
           kept="$RUNNER_TEMP/update"
           mkdir -p "$kept"
           cp src-tauri/target/release/bundle/nsis/*-setup.exe "$kept/b-setup.exe"
-          cp src-tauri/target/release/mnemo-desktop.exe "$kept/b.exe"
+          cp src-tauri/target/release/mnemo-desktop-ptyd.exe "$kept/b-ptyd.exe"
           git fetch --no-tags --depth 1 origin "$BASE"
           paths=(src-tauri package.json pnpm-lock.yaml .github/workflows/ci.yml scripts/ptyd-client.mjs scripts/upgrade-keeps-terminals.sh)
           if [ "${{ github.event_name }}" = pull_request ] && git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}"; then
@@ -187,4 +187,4 @@ jobs:
       - name: update over a running app keeps its terminals
         if: runner.os == 'Windows' && steps.before.outputs.run == 'true'
         shell: bash
-        run: bash scripts/upgrade-keeps-terminals.sh "$RUNNER_TEMP/update/a-setup.exe" "$RUNNER_TEMP/update/b-setup.exe" "$RUNNER_TEMP/update/b.exe"
+        run: bash scripts/upgrade-keeps-terminals.sh "$RUNNER_TEMP/update/a-setup.exe" "$RUNNER_TEMP/update/b-setup.exe" "$RUNNER_TEMP/update/b-ptyd.exe"

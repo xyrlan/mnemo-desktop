@@ -3,7 +3,7 @@
 # (.github/workflows/ci.yml) with the build before the change under test (A) and the build of
 # the change (B), each an NSIS installer:
 #
-#   scripts/upgrade-keeps-terminals.sh <a-setup.exe> <b-setup.exe> <b's mnemo-desktop.exe>
+#   scripts/upgrade-keeps-terminals.sh <a-setup.exe> <b-setup.exe> <b's mnemo-desktop-ptyd.exe>
 #
 # 1. Installs A, starts it, and has its terminal daemon run a shell with a `ping` started from
 #    it (scripts/ptyd-client.mjs).
@@ -20,7 +20,7 @@ set -euo pipefail
 
 a_setup=$1
 b_setup=$2
-b_exe=$3
+b_daemon=$3
 here="$(cd "$(dirname "$0")" && pwd)"
 
 home="$(mktemp -d "${RUNNER_TEMP:-/tmp}/upgrade-home.XXXXXX")"
@@ -60,7 +60,9 @@ echo "== B: installed over the running app, as an update"
 "$b_setup" //S
 wait "$a" || true
 if running; then echo "the installer left a mnemo-desktop.exe running"; exit 1; fi
-cmp "$dir/mnemo-desktop.exe" "$b_exe" || { echo "what is installed is not B"; exit 1; }
+# The daemon B ships, byte for byte: the app's own exe is not, the bundler writes its bundle type
+# into the copy it packs.
+cmp "$dir/mnemo-desktop-ptyd.exe" "$b_daemon" || { echo "what is installed is not B"; exit 1; }
 client check "$socket" "$state"
 
 echo "== B: reattaches terminal $pane, writes to it and reads it"
