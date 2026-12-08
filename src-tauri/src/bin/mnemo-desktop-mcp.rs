@@ -49,19 +49,24 @@ fn tools() -> Value {
     tools_for(cfg!(debug_assertions), std::env::consts::OS)
 }
 
-/// The tools no app serves on `os` (`std::env::consts::OS`). Keep in step with
+/// The tools no app serves on `os` (`std::env::consts::OS`): none today. Keep in step with
 /// `mnemo_desktop_lib::mcp::not_on`: the app refuses what is not listed here.
-fn not_on(os: &str) -> &'static [&'static str] {
-    match os {
-        "windows" => &["desktop_app_snapshot"],
-        _ => &[],
-    }
+fn not_on(_os: &str) -> &'static [&'static str] {
+    &[]
 }
 
 /// The tools this build offers on `os`, each only where it can work: `desktop_app_drive` only
 /// in a debug build, the one kind of app that serves it (`mnemo_desktop_lib::mcp::DEV_TOOLS`);
-/// no snapshot on Windows yet (`not_on`).
+/// none an app on `os` refuses (`not_on`).
 fn tools_for(debug: bool, os: &str) -> Value {
+    // WebView2 captures the composited frame: the terminals show and a covered window is seen,
+    // but a minimized one draws nothing (the app says so). WebKit's snapshot can miss a WebGL
+    // canvas. Seen on Windows 2026-12-06 (#596).
+    let snapshot_caveat = if os == "windows" {
+        "A covered window is captured as it is; a minimized one cannot be until it is restored."
+    } else {
+        "A terminal drawn with WebGL can come out blank; desktop_terminal_read has its text."
+    };
     let mut list = json!([
         {
             "name": "desktop_list_panes",
@@ -85,7 +90,7 @@ fn tools_for(debug: bool, os: &str) -> Value {
         },
         {
             "name": "desktop_app_snapshot",
-            "description": "Take a screenshot of the mnemo desktop app's own window. Use it to see a UI change in the running app. A terminal drawn with WebGL can come out blank; desktop_terminal_read has its text.",
+            "description": format!("Take a screenshot of the mnemo desktop app's own window. Use it to see a UI change in the running app. {snapshot_caveat}"),
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
             "annotations": { "readOnlyHint": true }
         }
@@ -450,24 +455,28 @@ mod tests {
         assert_eq!(names(tools_for(false, "linux")), all, "snapshots through WebKitGTK's own");
         assert_eq!(names(tools_for(true, "linux")), [&all[..], &["desktop_app_drive"]].concat());
         assert_eq!(names(tools_for(false, "macos")), all);
-        // Windows reads the sessions and their terminals; its snapshot is not served yet.
-        assert_eq!(names(tools_for(false, "windows")), all[..2]);
-        assert_eq!(names(tools_for(true, "windows")), [&all[..2], &["desktop_app_drive"]].concat());
+        // Windows snapshots through WebView2's CapturePreview, over its pipe (#596).
+        assert_eq!(names(tools_for(false, "windows")), all, "snapshots through WebView2's own");
+        assert_eq!(names(tools_for(true, "windows")), [&all[..], &["desktop_app_drive"]].concat());
+
+        // What the snapshot cannot show differs by webview: WebView2 shows the terminals but no
+        // minimized window; WebKit can miss a WebGL terminal.
+        let says = |os| tools_for(false, os).as_array().unwrap().iter().find(|t| t["name"] == "desktop_app_snapshot").unwrap()["description"].as_str().unwrap().to_owned();
+        assert!(says("windows").contains("minimized") && !says("windows").contains("WebGL"), "{}", says("windows"));
+        for os in ["macos", "linux"] {
+            assert!(says(os).contains("WebGL") && !says(os).contains("minimized"), "{os}: {}", says(os));
+        }
 
         // This system, as CI runs it on each of the three.
         let here = names(tools());
-        let want: &[&str] = if cfg!(windows) {
-            &["desktop_list_panes", "desktop_terminal_read", "desktop_app_drive"]
-        } else {
-            &["desktop_list_panes", "desktop_terminal_read", "desktop_app_snapshot", "desktop_app_drive"]
-        };
+        let want = ["desktop_list_panes", "desktop_terminal_read", "desktop_app_snapshot", "desktop_app_drive"];
         assert_eq!(here, want);
         let r = handle(&json!({ "id": 1, "method": "tools/list" }), &app).unwrap();
         assert_eq!(names(r["result"]["tools"].clone()), want);
     }
 
     #[test]
-    fn on_windows_the_server_starts_and_reads_sessions_and_offers_no_snapshot() {
+    fn on_windows_the_server_starts_and_reads_sessions_and_offers_the_snapshot() {
         let on = |os, v: Value| handle_on(&v, &app, os).expect("a response");
         for os in ["windows", "linux", "macos"] {
             let r = on(os, json!({ "id": 0, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } }));
@@ -475,18 +484,18 @@ mod tests {
             assert!(r.get("error").is_none(), "{os}");
             // Nothing the server says of itself names a tool it does not have.
             let says = r["result"]["instructions"].as_str().unwrap();
-            assert_eq!(says.contains("desktop_app_snapshot"), os != "windows", "{os}: {says}");
+            assert!(says.contains("desktop_app_snapshot"), "{os}: {says}");
             let drive = tools_for(true, os).as_array().unwrap().iter().find(|t| t["name"] == "desktop_app_drive").cloned().unwrap();
-            assert_eq!(drive["description"].as_str().unwrap().contains("desktop_app_snapshot"), os != "windows", "{os}");
+            assert!(drive["description"].as_str().unwrap().contains("desktop_app_snapshot"), "{os}");
 
             let r = on(os, json!({ "id": 1, "method": "tools/call", "params": { "name": "desktop_terminal_read", "arguments": { "pane": 2 } } }));
             assert_eq!(r["result"]["content"][0]["text"], r#"desktop_terminal_read {"pane":2}"#, "{os}");
             assert_eq!(parse_call(&words(&["desktop_list_panes"]), os).unwrap().tool, "desktop_list_panes");
+            // The snapshot is relayed to the app, as every other tool.
+            let r = on(os, json!({ "id": 2, "method": "tools/call", "params": { "name": "desktop_app_snapshot", "arguments": {} } }));
+            assert_eq!(r["result"]["content"][0]["text"], "desktop_app_snapshot {}", "{os}");
+            assert_eq!(parse_call(&words(&["desktop_app_snapshot"]), os).unwrap().tool, "desktop_app_snapshot", "{os}");
         }
-        let r = on("windows", json!({ "id": 2, "method": "tools/call", "params": { "name": "desktop_app_snapshot" } }));
-        assert_eq!(r["error"]["message"], r#"unknown tool "desktop_app_snapshot""#);
-        assert_eq!(parse_call(&words(&["desktop_app_snapshot"]), "windows").unwrap_err(), r#"unknown tool "desktop_app_snapshot" (no app serves it on this system yet)"#);
-        assert_eq!(parse_call(&words(&["desktop_app_snapshot"]), "linux").unwrap().tool, "desktop_app_snapshot");
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = cli(&words(&["desktop_list_panes"]), "windows", &app, &mut |_: &Path, _: &[u8]| Ok(()), &mut out, &mut err);
         assert_eq!((code, String::from_utf8(out).unwrap().trim()), (0, r#""desktop_list_panes {}""#));
@@ -497,10 +506,14 @@ mod tests {
     fn the_tools_left_out_on_a_system_are_the_ones_its_app_refuses() {
         let lib = include_str!("../mcp.rs").replace("\r\n", "\n");
         let theirs = lib.split("pub fn not_on(").nth(1).and_then(|rest| rest.split("\n}\n").next()).expect("mcp::not_on");
-        assert!(theirs.contains(r#""windows" => &[APP_SNAPSHOT],"#) && theirs.matches("=>").count() == 2, "{theirs}");
+        let ours = include_str!("mnemo-desktop-mcp.rs").replace("\r\n", "\n");
+        let ours = ours.split("fn not_on(").nth(1).and_then(|rest| rest.split("\n}\n").next()).expect("not_on");
+        // Both are empty today (#596), so the two bodies are the same text.
+        assert_eq!(theirs, ours);
         assert!(lib.contains(r#"pub const APP_SNAPSHOT: &str = "desktop_app_snapshot";"#));
-        assert_eq!(not_on("windows"), ["desktop_app_snapshot"]);
-        assert!(not_on("macos").is_empty() && not_on("linux").is_empty());
+        for os in ["windows", "macos", "linux"] {
+            assert!(not_on(os).is_empty(), "{os}");
+        }
     }
 
     #[test]
@@ -606,8 +619,8 @@ mod tests {
         let (code, out, err) = run(&["nope"], &answer("{}"));
         assert_eq!((code, out.as_str()), (2, ""));
         assert!(err.contains("usage: mnemo-desktop-mcp call") && err.contains("desktop_app_drive"), "{err}");
-        // The examples are calls this build can make: no snapshot where none is served.
+        // The examples are calls this build can make: the snapshot on every system (#596).
         assert!(err.contains("  mnemo-desktop-mcp call desktop_list_panes\n") && err.contains(r#"call desktop_app_drive '{"action":"eval","js":"document.title"}'"#), "{err}");
-        assert_eq!(err.contains("desktop_app_snapshot"), !cfg!(windows), "{err}");
+        assert!(err.contains("mnemo-desktop-mcp call desktop_app_snapshot --out"), "{err}");
     }
 }

@@ -44,14 +44,11 @@ pub const DEV_TOOLS: &[&str] = &[APP_DRIVE];
 pub const APP_SNAPSHOT: &str = "desktop_app_snapshot";
 pub const APP_DRIVE: &str = "desktop_app_drive";
 
-/// Tools no app serves on `os` (`std::env::consts::OS`). The snapshot through a Windows app's
-/// socket is out of the transport's first scope (spec 2026-11-10, "A transport Windows has").
-/// Keep in step with `not_on` in `src/bin/mnemo-desktop-mcp.rs`, which lists the tools.
-pub fn not_on(os: &str) -> &'static [&'static str] {
-    match os {
-        "windows" => &[APP_SNAPSHOT],
-        _ => &[],
-    }
+/// Tools no app serves on `os` (`std::env::consts::OS`): none today. Windows has served the
+/// snapshot through its pipe since #596. Keep in step with `not_on` in
+/// `src/bin/mnemo-desktop-mcp.rs`, which lists the tools.
+pub fn not_on(_os: &str) -> &'static [&'static str] {
+    &[]
 }
 
 /// Whether this build serves `method`.
@@ -378,7 +375,8 @@ fn base64(bytes: &[u8]) -> String {
 
 /// `desktop_app_snapshot`: the app's main webview as MCP image content. A WebGL canvas without
 /// `preserveDrawingBuffer` (xterm's renderer) has nothing to paint by the time WebKit draws the
-/// snapshot, and comes out blank. Blocks: it runs on the socket's thread.
+/// snapshot, and comes out blank. WebView2 captures the composited frame, so on Windows the
+/// terminals show either way (seen 2026-12-06, #596). Blocks: it runs on the socket's thread.
 fn app_snapshot<R: Runtime>(app: &AppHandle<R>) -> Answer {
     let webview = app.get_webview(MAIN).ok_or("the app window is not open")?;
     let (mime, bytes) = tauri::async_runtime::block_on(snapshot(&webview))?;
@@ -403,8 +401,20 @@ async fn snapshot<R: Runtime>(webview: &tauri::Webview<R>) -> Result<(&'static s
     wait(rx, "snapshot").await?
 }
 
+/// What a snapshot on Windows answers when the window is minimized. WebView2 draws no frame
+/// then, so `CapturePreview` never calls back; a covered window, by contrast, is captured as
+/// it is now (seen 2026-12-06, #596).
+#[cfg(windows)]
+const MINIMIZED: &str = "the app's window is minimized, and WebView2 draws nothing while it is: restore the window, then take the snapshot again";
+/// Added to a Windows snapshot that timed out: the one cause seen.
+#[cfg(windows)]
+const NO_FRAME: &str = "WebView2 draws no frame while the window is minimized or hidden";
+
 #[cfg(windows)]
 async fn snapshot<R: Runtime>(webview: &tauri::Webview<R>) -> Result<(&'static str, Vec<u8>), String> {
+    if webview.window().is_minimized().unwrap_or(false) {
+        return Err(MINIMIZED.into());
+    }
     let (tx, rx) = mpsc::channel();
     webview
         .with_webview(move |platform| {
@@ -412,7 +422,7 @@ async fn snapshot<R: Runtime>(webview: &tauri::Webview<R>) -> Result<(&'static s
             webview2::take_snapshot(platform.controller(), tx)
         })
         .map_err(|e| e.to_string())?;
-    wait(rx, "snapshot").await?
+    wait(rx, "snapshot").await.map_err(|e| format!("{e} ({NO_FRAME})"))?
 }
 
 #[cfg(target_os = "linux")]
@@ -720,15 +730,15 @@ mod tests {
     #[test]
     fn the_app_tools_are_served_and_driving_only_by_a_debug_build() {
         for os in ["macos", "linux", "windows"] {
-            // The snapshot on Windows is not served yet: out of the transport's first scope.
-            assert_eq!(serves_on(APP_SNAPSHOT, false, os) && serves_on(APP_SNAPSHOT, true, os), os != "windows", "{os}");
+            // The snapshot is served on every system, Windows included (#596).
+            assert!(serves_on(APP_SNAPSHOT, false, os) && serves_on(APP_SNAPSHOT, true, os), "{os}");
             assert!(serves_on(APP_DRIVE, true, os), "{os}");
             assert!(!serves_on(APP_DRIVE, false, os), "a release build must never be driven");
             assert!(!serves_on("pty_write", true, os));
             // The sessions and their terminals are read on every system.
             assert!(serves_on("desktop_list_panes", false, os) && serves_on("desktop_terminal_read", false, os), "{os}");
         }
-        assert_eq!(serves(APP_SNAPSHOT), !cfg!(windows), "this system");
+        assert!(serves(APP_SNAPSHOT), "this system");
         // `cargo test` is a debug build, like `tauri dev`.
         let r = parse(answer_line(r#"{"id":1,"method":"desktop_app_drive","params":{"action":"eval","js":"1"}}"#, &echo));
         assert_eq!(r["content"][0]["text"], r#"desktop_app_drive {"action":"eval","js":"1"}"#);
