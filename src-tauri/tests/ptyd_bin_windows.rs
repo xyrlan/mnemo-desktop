@@ -191,3 +191,36 @@ fn the_daemon_of_an_app_that_was_uninstalled_ends_its_terminals() {
     assert!(!socket.exists());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// What the app after an update checks in CI (`MNEMO_DESKTOP_SMOKE=reattach`, #595), here over the
+/// daemon: another app finds a shell the first one left at its prompt, while a third has taken its
+/// output (the page, which adopts what it finds), writes to it and reads the answer.
+#[test]
+fn the_reattach_smoke_finds_a_shell_another_app_started_and_uses_it() {
+    logs();
+    let dir = scratch("reattach");
+    let socket = dir.join("ptyd.sock");
+    let first = app(&socket);
+    let (sink, _rx) = recorder();
+    let program = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into());
+    let opts = SpawnOptions { program: Some(program), args: vec!["/d".into()], cwd: None, cols: 120, rows: 30, login: false };
+    let id = first.spawn(opts, sink).unwrap();
+    first.write(id, b"\x1b[1;1R").unwrap();
+    let shell = first.pid(id).expect("a running shell");
+    let daemon = procs::table().unwrap().parent(shell).expect("the shell's parent");
+    let _reap = Reap(daemon);
+    drop(first);
+
+    let page = app(&socket);
+    let (sink, _rx) = recorder();
+    page.attach(id, sink).unwrap();
+    let after = app(&socket);
+    assert_eq!(mnemo_desktop_lib::upgrade_smoke::reattach(&after, id, Duration::from_secs(30)), Ok(shell));
+    assert!(mnemo_desktop_lib::upgrade_smoke::reattach(&after, id + 1, Duration::from_secs(1)).unwrap_err().contains("not held"));
+
+    after.kill(id);
+    eventually("the pane to end", 30, || after.list().map(|l| l.is_empty()).unwrap_or(false));
+    drop((page, after));
+    eventually("the daemon to leave", 30, || !procs::alive(daemon));
+    let _ = std::fs::remove_dir_all(dir);
+}

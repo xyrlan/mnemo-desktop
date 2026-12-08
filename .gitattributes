@@ -2,3 +2,5 @@
 src-tauri/fixtures/** -text
 # Vendored C/C++ sources, kept byte for byte as upstream ships them.
 src-tauri/vendor/** -text linguist-vendored
+# Run by bash on Windows too, which reads a CR as part of each line.
+*.sh text eol=lf
