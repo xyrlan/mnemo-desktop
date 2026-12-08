@@ -19,7 +19,10 @@ import { provideSessions } from './sessions'
 import { tauriSessions } from './tauri-sessions'
 import type { PaneViewProps } from '../panes/registry'
 import { openUrl } from '../github/actions'
-import { openTerminalLink } from './links'
+import { openTerminalAddress, openTerminalLink } from './links'
+import { addressLinks, githubRepoOf, sessionOfTerminal } from './address-links'
+import { runtimeStore } from '../runtime/current'
+import { go, openOnStage } from '../world/route'
 import './shell-choice'
 
 const platform = detectPlatform()
@@ -70,6 +73,19 @@ export default function TerminalPane({ id, props }: PaneViewProps) {
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.loadAddon(new WebLinksAddon(openLink))
+    // Session ids and pull request or issue numbers, opened on the same terms as a URL (#594).
+    const addresses = term.registerLinkProvider(
+      addressLinks(term, {
+        session: () => sessionOfTerminal(runtimeStore.getState().runtime?.hosted() ?? [], id),
+        repoOf: githubRepoOf,
+        activate: (address) =>
+          void openTerminalAddress(address, term.hasSelection(), {
+            open: openUrl,
+            stage: openOnStage,
+            peek: (session) => go({ view: 'console', peek: session }),
+          }),
+      }),
+    )
     term.open(el)
     try {
       // A dev build keeps the drawing buffer, so the eyes' WebKit snapshot sees terminal text.
@@ -204,6 +220,7 @@ export default function TerminalPane({ id, props }: PaneViewProps) {
       osc7.dispose()
       osc9.dispose()
       resized.dispose()
+      addresses.dispose()
       unwatch()
       release()
       term.dispose()

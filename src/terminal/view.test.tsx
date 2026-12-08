@@ -51,6 +51,7 @@ const { resizes, writes, terms, FakeTerminal, core } = vi.hoisted(() => {
       return { cols, rows }
     }
     attachCustomKeyEventHandler() {}
+    registerLinkProvider = () => ({ dispose() {} })
     data: ((d: string) => void) | null = null
     onData = (cb: (d: string) => void) => ((this.data = cb), { dispose() {} })
     onKey = () => ({ dispose() {} })
