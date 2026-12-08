@@ -4,7 +4,7 @@ import { plan, type Density } from './model'
 
 // A layout with no browser: every block of the plan has a height, so a drawing of the sample
 // at a density can be measured against a room.
-const HEIGHT = { band: 30, whole: 100, tight: 50, kid: 25, fold: 25, heap: 25 }
+const HEIGHT = { band: 30, aside: 30, whole: 100, tight: 50, kid: 25, fold: 25, heap: 25 }
 const world = sampleWorld()
 const here = world.sessions.find((s) => s.title.startsWith('Idempotent retries')) ?? null
 

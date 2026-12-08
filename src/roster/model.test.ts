@@ -204,6 +204,117 @@ describe('a family', () => {
   })
 })
 
+describe('a family put away', () => {
+  const ids = (...titles: string[]) => new Set(titles.map((t) => titled(world, t).id))
+  const away = (blocks: Block[]) => blocks.find((b): b is Extract<Block, { kind: 'aside' }> => b.kind === 'aside')
+  const shown = (blocks: Block[]) => entries(blocks).map((b) => b.root.title)
+
+  test('leaves the bands and is counted on the one line of those put away, after every band', () => {
+    const aside = ids('Why is the bundle', 'Dark theme contrast')
+    const blocks = plan(world, { aside })
+    expect(bands(blocks).map((b) => [b.label, b.count])).toEqual([
+      ['Waiting for you', 3],
+      ['Your turn', 4],
+    ])
+    expect(shown(blocks)).not.toContainEqual(expect.stringMatching(/^(Why is the bundle|Dark theme contrast)/))
+    const line = away(blocks)
+    expect(line?.roots.map((r) => r.title)).toEqual([expect.stringMatching(/^Why is the bundle/), expect.stringMatching(/^Dark theme contrast/)])
+    expect(line?.open).toBe(false)
+    expect(blocks[blocks.length - 1]).toBe(line)
+    // nothing put away, no line
+    expect(away(plan(world))).toBeUndefined()
+    expect(away(plan(world, { aside: new Set(['no-such-session']) }))).toBeUndefined()
+  })
+
+  test('its children leave with it, and the keys do not walk any of them', () => {
+    const aside = ids('Idempotent retries')
+    const kids = childrenOf(world, titled(world, 'Idempotent retries'))
+    // waiting, the family is back: give it nothing to wait on
+    const quiet: World = { ...world, pending: [], sessions: world.sessions.map((s) => (kids.includes(s) ? { ...s, state: 'working' as SessionState } : s)) }
+    expect(shown(plan(quiet, { aside }))).not.toContainEqual(expect.stringMatching(/^Idempotent/))
+    const order = shownOrder(quiet, 'attention', { aside }).map((s) => s.id)
+    for (const s of [titled(quiet, 'Idempotent retries'), ...kids]) expect(order).not.toContain(s.id)
+  })
+
+  test('open, the line lists the families put away under it, on two rows, and the keys walk them last', () => {
+    const aside = ids('Why is the bundle', 'Dark theme contrast')
+    const blocks = plan(world, { aside, asideOpen: true })
+    const at = blocks.findIndex((b) => b.kind === 'aside')
+    const under = blocks.slice(at + 1)
+    expect(under.map((b) => (b.kind === 'entry' ? [b.root.title.split(' ')[0], b.away, b.tight, b.on] : b.kind))).toEqual([
+      ['Why', true, true, false],
+      ['Dark', true, true, false],
+    ])
+    expect(entries(plan(world, { aside, asideOpen: true, roomy: aside })).filter((b) => b.away).every((b) => !b.tight)).toBe(true)
+    const order = shownOrder(world, 'attention', { aside, open: true }).map((s) => s.title.split(' ')[0])
+    expect(order.slice(-2)).toEqual(['Why', 'Dark'])
+    expect(shownOrder(world, 'attention', { aside }).map((s) => s.title.split(' ')[0])).not.toContain('Dark')
+  })
+
+  test('by project, its project heading counts what is left and the line comes after every project', () => {
+    const aside = ids('Why is the bundle', 'Dark theme contrast')
+    const blocks = plan(world, { group: 'project', aside })
+    expect(bands(blocks).map((b) => [b.label, b.count])).toEqual([
+      ['atlas-api', 2],
+      ['lumen-web', 1],
+      ['harbor-cli', 2],
+      ['tessera', 2],
+    ])
+    expect(blocks[blocks.length - 1]).toEqual({ kind: 'aside', roots: [titled(world, 'Why is the bundle'), titled(world, 'Dark theme contrast')], open: false })
+    expect(shownOrder(world, 'project', { aside }).map((s) => s.title)).not.toContainEqual(expect.stringMatching(/^Dark theme/))
+  })
+
+  // `working` is the bundle's state in the sample: put away, it stays away
+  test('working, it stays away', () => {
+    expect(titled(world, 'Why is the bundle').state).toBe('working')
+    expect(away(plan(world, { aside: ids('Why is the bundle') }))?.roots).toHaveLength(1)
+    // and so does a family whose turn was seen
+    expect(titled(world, 'Dark theme contrast').state).toBe('idle')
+    expect(away(plan(world, { aside: ids('Dark theme contrast') }))?.roots).toHaveLength(1)
+  })
+
+  test.each([
+    ['need', { state: 'need' }],
+    ['stalled', { state: 'stalled' }],
+    ['ready', { state: 'ready' }],
+    ['done, a turn that ended unseen', { state: 'idle', unseen: true }],
+  ] as [string, Partial<Session>][])('comes back to its band by itself when it is %s', (_, patch) => {
+    const w = withSessions({ 'Dark theme contrast': patch })
+    const blocks = plan(w, { aside: ids('Dark theme contrast') })
+    expect(away(blocks)).toBeUndefined()
+    const back = entryOf(blocks, 'Dark theme contrast')
+    expect(back.band).toBeLessThanOrEqual(1)
+    expect(back.away).toBeUndefined()
+    expect(shownOrder(w, 'attention', { aside: ids('Dark theme contrast') })).toContain(titled(w, 'Dark theme contrast'))
+  })
+
+  test('comes back when one of its children needs you, whatever the root does', () => {
+    const w = withSessions({ 'Why is the bundle': { children: [titled(world, 'Release 2.4').id] }, 'Release 2.4': { parent: titled(world, 'Why is the bundle').id, role: 'child', state: 'need' } })
+    const blocks = plan(w, { aside: ids('Why is the bundle') })
+    expect(away(blocks)).toBeUndefined()
+    expect(entryOf(blocks, 'Why is the bundle').band).toBe(0)
+  })
+
+  test('comes back when it is put on stage: its root, or one of its children', () => {
+    const aside = ids('Why is the bundle')
+    const root = entryOf(plan(world, { aside, here: titled(world, 'Why is the bundle') }), 'Why is the bundle')
+    expect([root.on, root.band, root.away]).toEqual([true, 2, undefined])
+    const w = withSessions({ 'Why is the bundle': { children: [titled(world, 'Release 2.4').id] }, 'Release 2.4': { parent: titled(world, 'Why is the bundle').id, role: 'child', state: 'working' } })
+    const blocks = plan(w, { aside, here: titled(w, 'Release 2.4') })
+    expect(away(blocks)).toBeUndefined()
+    expect(entryOf(blocks, 'Why is the bundle').on).toBe(true)
+    // and only while it is: staged elsewhere, it is away again until the set lets it go
+    expect(away(plan(world, { aside, here: titled(world, 'Dark theme contrast') }))?.roots).toHaveLength(1)
+  })
+
+  test('ended, it is drawn as ended, not kept behind the line', () => {
+    const w = withSessions({ 'Dark theme contrast': { state: 'ended', live: false, lastAt: world.at - 60_000 } })
+    const blocks = plan(w, { aside: ids('Dark theme contrast') })
+    expect(away(blocks)).toBeUndefined()
+    expect(blocks.some((b) => b.kind === 'fold' && b.root.title.startsWith('Dark theme'))).toBe(true)
+  })
+})
+
 describe('the densities', () => {
   const tight = (blocks: Block[]) => entries(blocks).filter((b) => b.tight).map((b) => b.root.title.split(' ')[0])
   const here = titled(world, 'Design the plugin')

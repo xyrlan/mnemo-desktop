@@ -4,11 +4,13 @@
 // in a few words. Nothing in this list fails when chosen for a reason the world already shows.
 
 import { setOrbit } from '../orbit/state'
+import { asideStore, bringBack, putAway } from '../roster/aside'
+import { awayIn, bandOf } from '../roster/model'
 import { answer } from '../pending/state'
 import type { Hosted } from '../runtime'
 import { actions, type Outcome } from '../world/actions'
 import { go, openOnStage, routeStore, type Route } from '../world/route'
-import { pendingOf, presentSessions, sessionOf } from '../world/store'
+import { pendingOf, presentSessions, rootOf, sessionOf } from '../world/store'
 import type { Pending, Project, PullRequest, Session, World } from '../world/types'
 
 /** What a menu is on: a session, a project's name, or a terminal the app holds that is no
@@ -22,8 +24,8 @@ export interface Part {
 }
 
 /** Which part of the menu an item belongs to; a hairline stands between two parts. go: to the
- *  session. end: what ends it or speaks to it. read: its changes and its pull request. new:
- *  what starts beside it. take: what is carried away of it. */
+ *  session. end: what ends it, speaks to it, or puts it out of sight. read: its changes and its
+ *  pull request. new: what starts beside it. take: what is carried away of it. */
 export type Group = 'go' | 'end' | 'read' | 'new' | 'take'
 
 export interface Item {
@@ -178,6 +180,21 @@ export function sessionItems(world: World, s: Session): Item[] {
   if (runs) {
     items.push({ id: 'stop', group: 'end', label: 'Stop', ask: 'Stop it where it stands?', says: 'Stopped', run: () => actions().stop(s.id) })
     items.push({ id: 'message', group: 'end', label: 'Message…', type: 'a message to its inbox', says: 'Message', run: ({ text }) => actions().message(s.id, text ?? '') })
+  }
+
+  // A root, with its family, is put away out of the roster's bands and brought back. Put away
+  // now, it is brought back; one that would come back at once cannot be put away.
+  if (!s.parent || !sessionOf(world, s.parent)) {
+    const here = sessionOf(world, routeStore.getState().route.session) ?? null
+    if (awayIn(world, [s], asideStore.getState().ids, here).length) {
+      items.push({ id: 'back', group: 'end', label: 'Bring back', says: 'Brought back', run: () => (bringBack(s.id), OK) })
+    } else {
+      const band = bandOf(world, s)
+      if (band !== 4) {
+        const off = here && rootOf(world, here) === s ? 'it is on stage' : band <= 1 ? 'it needs you' : undefined
+        items.push({ id: 'away', group: 'end', label: 'Put away', hint: 'until it needs you', off, says: 'Put away', run: () => (putAway(s.id), OK) })
+      }
+    }
   }
 
   if (s.cwd) {

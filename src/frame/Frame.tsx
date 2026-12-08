@@ -15,6 +15,7 @@ import { OrbitView } from '../orbit'
 import { Panels, usePanelSize } from '../panels'
 import { answerArmed, nextPending, replyArmed } from '../pending'
 import { Roster, rosterShown } from '../roster'
+import { keepAside } from '../roster/aside'
 import { plainTerminals } from '../roster/terminals'
 import { startRuntime, useHosted } from '../runtime'
 import { ScoreView } from '../score'
@@ -247,6 +248,7 @@ export function Frame() {
   const [typing, setTyping] = useState(false)
 
   useEffect(() => startWorld(), [])
+  useEffect(() => keepAside(), [])
   useEffect(() => (root.current ? watchAway(root.current) : undefined), [])
   useEffect(() => (worldSource() === 'live' ? startRuntime() : undefined), [])
 

@@ -10,10 +10,11 @@ import { OrbitMap } from '../orbit'
 import { PendingCard, armedPending } from '../pending'
 import { useHosted } from '../runtime'
 import { age, sum, tilde, tokens, WORD } from '../world/format'
-import { go, openOnStage, openOrPeek, select, useRoute } from '../world/route'
+import { go, openOnStage, openOrPeek, routeStore, select, useRoute } from '../world/route'
 import { pendingOf, presentSessions, sessionOf, useWorld, worldStore } from '../world/store'
 import type { Pending, Session, World } from '../world/types'
 import { fitStep, reveal, startFit, type Fit, type Measured } from './fit'
+import { asideStore, toggleAside, useAside, useAsideOpen } from './aside'
 import { groupStore, toggleGroup, useGroup } from './group'
 import { nowOf, plan, projectMarks, shownOrder, wordOf, type Block, type Now } from './model'
 import { plainTerminals, terminalName, terminalWord } from './terminals'
@@ -23,14 +24,21 @@ export { setGroup, toggleGroup, useGroup } from './group'
 export { shownOrder, type Group } from './model'
 
 /** The sessions in the order the roster shows them now: `rosterOrder` by attention, the same
- *  sessions project by project after `G`. What a key that walks the roster walks. */
-export const rosterShown = (): Session[] => shownOrder(worldStore.getState().world, groupStore.getState().group)
+ *  sessions project by project after `G`, less the families put away while their line is
+ *  closed. What a key that walks the roster walks. */
+export const rosterShown = (): Session[] => {
+  const world = worldStore.getState().world
+  const { ids, open } = asideStore.getState()
+  return shownOrder(world, groupStore.getState().group, { aside: ids, open, here: sessionOf(world, routeStore.getState().route.session) ?? null })
+}
 
 /** Console's left column, and the app's one list of sessions. */
 export function Roster() {
   const world = useWorld((w) => w)
   const route = useRoute((r) => r)
   const group = useGroup()
+  const aside = useAside()
+  const asideOpen = useAsideOpen()
   const here = sessionOf(world, route.session) ?? null
   const armed = armedPending(world, route)
   const hosted = useHosted()
@@ -43,7 +51,7 @@ export function Roster() {
 
   // The fitting starts again whenever what is drawn, or the room it has, changed.
   const [epoch, setEpoch] = useState(0)
-  const key: unknown[] = [world, onStage, armed?.id ?? null, group, epoch, hosted]
+  const key: unknown[] = [world, onStage, armed?.id ?? null, group, epoch, hosted, aside, asideOpen]
   const [was, setWas] = useState(key)
   const [fit, setFit] = useState<Fit>(startFit)
   if (key.some((v, i) => v !== was[i])) {
@@ -134,7 +142,7 @@ export function Roster() {
     if (e.key === 'g' || e.key === 'G') {
       toggleGroup()
     } else if (e.key === 'Home' || e.key === 'End') {
-      const order = shownOrder(world, group)
+      const order = shownOrder(world, group, { aside, open: asideOpen, here })
       const to = e.key === 'Home' ? order[0] : order[order.length - 1]
       if (!to) return
       select(to.id)
@@ -143,9 +151,10 @@ export function Roster() {
   }
 
   const terminals = plainTerminals(world, hosted)
-  const blocks = plan(world, { here, group, density: fit.density, roomy: fit.roomy })
+  const blocks = plan(world, { here, group, density: fit.density, roomy: fit.roomy, aside, asideOpen })
   const marks = projectMarks(world)
-  const count = blocks.reduce((n, b) => n + (b.kind === 'band' ? b.count : 0), 0)
+  // every root, the ones put away too: they still run
+  const count = blocks.reduce((n, b) => n + (b.kind === 'band' ? b.count : b.kind === 'aside' ? b.roots.length : 0), 0)
 
   const waits = (s: Session) =>
     pendingOf(world, s.id).map((p) =>
@@ -174,6 +183,30 @@ export function Roster() {
             )}
           </h2>
         )
+      case 'aside':
+        // The families put away: one line, still running, that opens them.
+        return (
+          <h2 key="aside" className="roster-aside">
+            <button
+              type="button"
+              className="roster-aside-line"
+              aria-expanded={b.open}
+              onClick={(e) => {
+                const line = e.currentTarget
+                toggleAside()
+                // opened, what it holds comes into sight under it
+                if (!b.open && typeof requestAnimationFrame === 'function') requestAnimationFrame(() => line.scrollIntoView?.({ block: 'start', behavior: 'smooth' }))
+              }}
+            >
+              <span>Put away</span>
+              <b className="mn-num">{b.roots.length}</b>
+              <small>
+                <span className="roster-wide">still running · back when {b.roots.length === 1 ? 'it needs' : 'one needs'} you · </span>
+                {b.open ? 'close' : 'open'}
+              </small>
+            </button>
+          </h2>
+        )
       case 'fold':
         return (
           <article key={b.root.id} className="roster-ent roster-fold" data-state="ended">
@@ -199,7 +232,7 @@ export function Roster() {
       case 'entry': {
         const r = b.root
         return (
-          <article key={r.id} className="roster-ent" data-id={r.id} data-state={r.state} data-on={b.on || undefined} data-tight={b.tight || undefined} data-band={b.band}>
+          <article key={r.id} className="roster-ent" data-id={r.id} data-state={r.state} data-on={b.on || undefined} data-tight={b.tight || undefined} data-band={b.band} data-away={b.away || undefined}>
             <button type="button" className="roster-main" data-session={r.id} {...drawsSession(r.id)} data-sel={here === r || undefined} aria-current={here === r || undefined} onClick={(e) => openOrPeek(r.id, e, openOnStage)}>
               <Figure id={r.id} className="roster-fig" />
               <span className="roster-title">{r.title}</span>

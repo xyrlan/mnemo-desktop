@@ -64,6 +64,16 @@
 .mn .roster-band[data-band='0'], .mn .roster-band[data-band='0'] > b { color: var(--need); }
 .mn .roster-band .roster-proj { align-self: center; }
 
+/* ── the families put away: one line after every band, that opens them ── */
+.mn .roster-aside { margin: 0; padding: 0; color: var(--ink-3); font-weight: 400; border-top: 1px solid var(--line); }
+.mn .roster-aside-line { display: flex; align-items: baseline; gap: 0.6em; width: 100%; padding: 1.1em var(--roster-pad) 0.45em; color: inherit; text-align: left; transition: background var(--fast); }
+.mn .roster-aside-line:hover { background: rgb(255 255 255 / 0.03); }
+.mn .roster-aside-line > span { font: 600 var(--roster-xs) / 1 var(--display); letter-spacing: 0.2em; text-transform: uppercase; }
+.mn .roster-aside-line > b { color: var(--ink-2); font: 600 var(--roster-s) / 1 var(--display); }
+.mn .roster-aside-line > small { margin-left: auto; font: 400 var(--roster-xs) / 1 var(--text); color: var(--ink-3); white-space: nowrap; }
+.mn .roster-aside-line[aria-expanded='true'] > small { color: var(--ink-2); }
+.mn .roster-ent[data-away] { opacity: 0.72; }
+
 .mn .roster-proj { flex: none; padding: 0.22em 0.38em; border: 1px solid var(--line-2); border-radius: 0.25em; font: 700 var(--roster-xs) / 1 var(--mono); letter-spacing: 0.06em; color: var(--ink-2); }
 
 /* ── a root session, whole ── */
@@ -167,6 +177,7 @@
 .mn .roster-ent[data-tight] .roster-wait { margin-bottom: 0.25em; padding-top: 0.22em; padding-bottom: 0.22em; }
 .mn .roster-scroll[data-density='2'] .roster-band, .mn .roster-scroll[data-density='3'] .roster-band { padding: 0.6em var(--roster-pad) 0.3em; }
 .mn .roster-scroll[data-density='3'] .roster-band { padding: 0.5em var(--roster-pad) 0.25em; }
+.mn .roster-scroll[data-density='2'] .roster-aside-line, .mn .roster-scroll[data-density='3'] .roster-aside-line { padding: 0.6em var(--roster-pad) 0.45em; }
 .mn .roster-scroll[data-density='2'] .roster-kid, .mn .roster-scroll[data-density='3'] .roster-kid { padding-top: 0.2em; padding-bottom: 0.2em; }
 .mn .roster-scroll[data-density='2'] .roster-fold .roster-main, .mn .roster-scroll[data-density='3'] .roster-fold .roster-main, .mn .roster-scroll[data-density='3'] .roster-heap { padding-top: 0.28em; padding-bottom: 0.28em; }
 .mn .roster-scroll[data-density='3'] .roster-card { margin-bottom: 0.45em; }
